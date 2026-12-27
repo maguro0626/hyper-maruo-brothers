@@ -1,0 +1,13 @@
+そらしまホップ！ Sky Island Hop — License Note
+
+This is an original, non-commercial hobby project.
+
+- The original code, procedural art, music and level data in this
+  repository are provided for personal, non-commercial use and study.
+  Please do not use them commercially without permission.
+- Third-party components keep their own licenses:
+  - Three.js (js/vendor/three.module.js): MIT License,
+    see js/vendor/three-LICENSE.txt
+  - Playwright (dev-only test tool, not shipped): Apache-2.0
+- No assets, names or layouts from any existing commercial game
+  are used. All characters and worlds are original.
