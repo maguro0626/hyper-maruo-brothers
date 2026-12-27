@@ -10,6 +10,11 @@ import { TIER, applyItem, applyDamage, giftContents, hitBlock, poundBlock,
 import { BGM_SLOTS, slotForLevel } from '../js/bgm.js';
 import { BGM_TRACKS } from '../js/bgm-manifest.js';
 import { VOICE_FILES } from '../js/voice-manifest.js';
+import { WEATHERS, assignWeather, calcRank, rankValue, betterRank, medalFor,
+  comboMultiplier, encodeGhost, decodeGhost, EDITOR_W, EDITOR_H, TILES,
+  encodeEditor, decodeEditor, validateEditor, ACHIEVEMENTS,
+  evaluateAchievements, COSTUMES, BOSS_NAMES, RIVAL, RIVAL_CUTSCENES,
+  partnerStarSpots } from '../js/v4.js';
 
 test('jump envelope: walk/run/spin/triple/long', () => {
   const p = jumpPhysics(1);
@@ -173,5 +178,202 @@ test('voice/BGM manifests valid with zero files', () => {
   for (const [id, files] of Object.entries(VOICE_FILES)) {
     assert.ok(Number(id) >= 1 && Number(id) <= 50);
     for (const f of [].concat(files)) assert.match(f, /voice_\d+[a-c]?\.mp3$/);
+  }
+});
+
+test('v4 weather: shape, coverage, distinct per world, kind overrides', () => {
+  const keys = ['clear', 'sunset', 'night', 'rain', 'snow', 'petals', 'fog', 'storm'];
+  assert.deepEqual(Object.keys(WEATHERS).sort(), [...keys].sort());
+  for (const w of Object.values(WEATHERS)) {
+    assert.ok(w.label && w.icon);
+    assert.equal(w.sky.length, 3);
+    for (const c of [...w.sky, w.fog, w.sun, w.particleColor])
+      assert.ok(Number.isInteger(c) && c >= 0 && c <= 0xffffff);
+    assert.ok(w.fogNear < w.fogFar && w.sunI > 0 && w.hemiI > 0 && w.exposure > 0);
+    assert.match(w.tint, /^rgba\(/);
+    assert.ok(['none', 'rain', 'snow', 'petals', 'fireflies', 'motes', 'embers']
+      .includes(w.particle));
+    assert.equal(typeof w.wind, 'number');
+    assert.equal(typeof w.dark, 'boolean');
+  }
+  const all = new Set();
+  for (let world = 1; world <= 6; world++) {
+    const perWorld = new Set();
+    for (let stage = 1; stage <= 8; stage++) {
+      const kind = ARCHETYPES[(world - 1) * 8 + stage - 1].kind;
+      const weather = assignWeather(world, stage, kind);
+      assert.ok(keys.includes(weather), `${world}-${stage} ${weather}`);
+      assert.equal(weather, assignWeather(world, stage, kind), 'deterministic');
+      perWorld.add(weather); all.add(weather);
+      if (kind === 'cave' || kind === 'ghost')
+        assert.ok(['night', 'fog'].includes(weather), `${world}-${stage} ${kind}`);
+      if (stage === 8 && kind === 'castle')
+        assert.ok(['storm', 'night', 'sunset'].includes(weather), `${world}-8 boss`);
+    }
+    assert.ok(perWorld.size >= 3, `world ${world} distinct: ${[...perWorld]}`);
+  }
+  assert.ok(all.size >= 6, `distinct overall: ${[...all]}`);
+  // Fitting palettes: icy world leans snow, final world leans night/storm/fog.
+  const w3 = Array.from({ length: 8 }, (_, i) =>
+    assignWeather(3, i + 1, ARCHETYPES[16 + i].kind));
+  assert.ok(w3.filter(x => x === 'snow').length >= 3);
+  const w6 = Array.from({ length: 8 }, (_, i) =>
+    assignWeather(6, i + 1, ARCHETYPES[40 + i].kind));
+  assert.ok(w6.every(x => ['night', 'storm', 'fog'].includes(x)));
+  assert.ok(['night', 'fog'].includes(assignWeather(1, 4, 'cave')));
+  assert.ok(['storm', 'night', 'sunset'].includes(assignWeather(6, 8, 'castle')));
+});
+
+test('v4 rank ordering S vs C, gates, medal, combo', () => {
+  const perfect = calcRank({ time: 40, parTime: 60, coins: 50, totalCoins: 50,
+    gems: 3, damage: 0, stamp: true, parcel: true });
+  assert.equal(perfect.rank, 'S');
+  assert.ok(perfect.score >= 85 && perfect.score <= 100);
+  assert.equal(perfect.parts.time + perfect.parts.coins
+    + perfect.parts.gems + perfect.parts.damage, perfect.score);
+  const poor = calcRank({ time: 180, parTime: 60, coins: 2, totalCoins: 50,
+    gems: 0, damage: 4, stamp: false, parcel: false });
+  assert.equal(poor.rank, 'C');
+  assert.ok(poor.score < perfect.score);
+  // Fast but battered / slow but thorough must not reach S.
+  assert.notEqual(calcRank({ time: 35, parTime: 60, coins: 50, totalCoins: 50,
+    gems: 3, damage: 3, stamp: true, parcel: true }).rank, 'S');
+  assert.notEqual(calcRank({ time: 90, parTime: 60, coins: 50, totalCoins: 50,
+    gems: 3, damage: 0, stamp: true, parcel: true }).rank, 'S');
+  assert.deepEqual([rankValue('S'), rankValue('A'), rankValue('B'), rankValue('C')],
+    [4, 3, 2, 1]);
+  assert.equal(betterRank('B', 'S'), 'S');
+  assert.equal(betterRank('A', 'C'), 'A');
+  assert.equal(medalFor(85, 100), 'gold');
+  assert.equal(medalFor(86, 100), 'silver');
+  assert.equal(medalFor(105, 100), 'silver');
+  assert.equal(medalFor(135, 100), 'bronze');
+  assert.equal(medalFor(136, 100), null);
+  assert.equal(medalFor(10, 0), null);
+  assert.equal(comboMultiplier(0), 1);
+  assert.equal(comboMultiplier(1), 1.1);
+  assert.equal(comboMultiplier(10), 2);
+  assert.equal(comboMultiplier(99), 3);
+});
+
+test('v4 ghost roundtrip, facing, empty, compact', () => {
+  assert.equal(encodeGhost([]), '');
+  assert.deepEqual(decodeGhost(''), []);
+  assert.deepEqual(decodeGhost('not-a-ghost'), []);
+  const samples = [];
+  for (let i = 0; i < 120; i++)
+    samples.push([i / 15, i * 0.53, Math.sin(i / 6) * 2.37, i < 60 ? 1 : -1]);
+  const encoded = encodeGhost(samples);
+  assert.ok(encoded.startsWith('g1.'));
+  assert.match(encoded, /^g1\.[0-9a-z]+$/);
+  assert.ok(encoded.length < JSON.stringify(samples).length / 2, 'compact');
+  const decoded = decodeGhost(encoded);
+  assert.equal(decoded.length, samples.length);
+  samples.forEach(([t, x, y, f], i) => {
+    assert.ok(Math.abs(decoded[i][0] - t) <= 0.06, `t ${i}`);
+    assert.ok(Math.abs(decoded[i][1] - x) <= 0.06, `x ${i}`);
+    assert.ok(Math.abs(decoded[i][2] - y) <= 0.06, `y ${i}`);
+    assert.equal(decoded[i][3], f, `facing ${i}`);
+  });
+  // Missing t defaults to 1/15s steps.
+  const noTime = decodeGhost(encodeGhost([[0, 0, 1], [1.02, 0.5, 1], [2.04, 0, -1]]));
+  assert.equal(noTime.length, 3);
+  assert.ok(Math.abs(noTime[1][0] - 1 / 15) < 0.001);
+  assert.ok(Math.abs(noTime[2][0] - 2 / 15) < 0.001);
+  assert.equal(noTime[2][3], -1);
+});
+
+test('v4 editor roundtrip, padding, validate', () => {
+  assert.equal(EDITOR_W, 64);
+  assert.equal(EDITOR_H, 16);
+  assert.equal(TILES['#'], 'ground');
+  assert.equal(TILES.P, 'start');
+  assert.equal(TILES.G, 'goal');
+  const grid = Array.from({ length: EDITOR_H }, () => '.'.repeat(EDITOR_W));
+  grid[14] = '..P....o?wBk^S*....................G......................';
+  grid[15] = '#'.repeat(EDITOR_W);
+  const encoded = encodeEditor({ name: 'テスト コース!', world: 3, grid });
+  assert.ok(encoded.startsWith('e1.'));
+  assert.match(encoded, /^e1\.[0-9A-Za-z%._-]+$/);
+  const decoded = decodeEditor(encoded);
+  assert.equal(decoded.name, 'テスト コース!');
+  assert.equal(decoded.world, 3);
+  assert.deepEqual(decoded.grid, grid.map(r => r.padEnd(EDITOR_W, '.')));
+  assert.deepEqual(validateEditor(decoded), []);
+  assert.deepEqual(validateEditor(grid), []);
+  // Short grids are padded to full size.
+  const short = decodeEditor(encodeEditor({ name: '', world: 1, grid: ['P.G', '###'] }));
+  assert.equal(short.grid.length, EDITOR_H);
+  assert.ok(short.grid.every(r => r.length === EDITOR_W));
+  assert.ok(short.grid[0].startsWith('P.G'));
+  // Validation reports missing start/goal/ground in Japanese.
+  const problems = validateEditor(['....', '.oo.']);
+  assert.equal(problems.length, 3);
+  assert.ok(problems.every(p => typeof p === 'string' && p.length > 0));
+  assert.ok(validateEditor({ grid: ['P..', '###'] }).length >= 1); // no goal
+  assert.deepEqual(decodeEditor('garbage').grid.length, EDITOR_H);
+});
+
+test('v4 achievements evaluate + costumes locked/unlocked', () => {
+  assert.ok(ACHIEVEMENTS.length >= 24);
+  assert.equal(new Set(ACHIEVEMENTS.map(a => a.id)).size, ACHIEVEMENTS.length);
+  for (const a of ACHIEVEMENTS) {
+    assert.ok(a.id && a.icon && a.name && a.desc);
+    assert.equal(a.check(null, null), false, `${a.id} defensive`);
+    assert.equal(a.check({}, {}), false, `${a.id} empty`);
+  }
+  assert.deepEqual(evaluateAchievements({}, {}), []);
+  const stages = {};
+  for (let w = 1; w <= 6; w++) for (let s = 1; s <= 8; s++)
+    stages[`${w}-${s}`] = { cleared: true, stars: 3, gems: 3, rank: 'S', stamp: true };
+  const stamps = Object.fromEntries(Object.keys(stages).map(k => [k, true]));
+  const richSave = { stages, stamps, totalCoins: 1500, ending: true, lives: 12,
+    endlessBest: 800, secretExits: { '1-3': true }, daily: { '2026-12-28': true },
+    achievements: ['first_clear'] };
+  const richStats = { stomps: 150, maxCombo: 12, noDamageClear: true,
+    speedClear: true, taGold: true, bossRushClear: true, editorCreated: true,
+    editorShared: true, companionSwitches: 2, partnerStars: 12,
+    photosTaken: 1, parcelDeliveries: 12 };
+  const earned = evaluateAchievements(richSave, richStats);
+  for (const id of ['world_clear', 'all_clear', 'coins_100', 'coins_1000',
+    'stamps_10', 'stamps_48', 'rank_s', 'rank_s_10', 'no_damage', 'speed_clear',
+    'stomps_100', 'combo_10', 'ta_gold', 'boss_rush', 'editor_created',
+    'editor_shared', 'companion_switch', 'partner_stars_10', 'photo',
+    'endless_500', 'daily_clear', 'secret_exit', 'parcels_10', 'lives_10',
+    'gems_50'])
+    assert.ok(earned.includes(id), `earned ${id}`);
+  assert.ok(!earned.includes('first_clear'), 'already owned excluded');
+
+  assert.ok(COSTUMES.length >= 8);
+  assert.equal(COSTUMES[0].unlock({}, {}), true, 'first always unlocked');
+  assert.equal(COSTUMES[0].unlock(null, null), true);
+  for (const c of COSTUMES.slice(1)) {
+    assert.ok(c.id && c.name && c.need);
+    for (const hex of [c.suit, c.cap, c.scarf])
+      assert.ok(Number.isInteger(hex) && hex >= 0 && hex <= 0xffffff);
+    assert.equal(c.unlock({}, {}), false, `${c.id} locked on empty save`);
+    assert.equal(c.unlock(null, null), false, `${c.id} defensive`);
+  }
+  const costumeSave = { ...richSave,
+    achievements: Array.from({ length: 12 }, (_, i) => `a${i}`) };
+  for (const c of COSTUMES)
+    assert.equal(c.unlock(costumeSave, richStats), true, `${c.id} unlocked when rich`);
+});
+
+test('v4 boss names, rival, cutscenes, partner stars', () => {
+  for (let w = 1; w <= 6; w++)
+    assert.ok(BOSS_NAMES[w].name && BOSS_NAMES[w].title);
+  assert.equal(RIVAL.name, 'ミント');
+  assert.ok(RIVAL.title);
+  for (const key of ['intro', 'taunt', 'race', 'lose'])
+    assert.ok(RIVAL.lines[key].length >= 2 && RIVAL.lines[key].every(l => l.length > 0));
+  for (let w = 1; w <= 5; w++)
+    assert.ok(RIVAL_CUTSCENES[w].length >= 2);
+  for (let w = 1; w <= 6; w++) for (let s = 1; s <= 8; s++) {
+    const spots = partnerStarSpots(w, s);
+    assert.equal(spots.length, 1);
+    assert.ok(spots[0].frac >= 0.3 && spots[0].frac <= 0.8);
+    assert.equal(typeof spots[0].dy, 'number');
+    assert.deepEqual(spots, partnerStarSpots(w, s), 'deterministic');
   }
 });

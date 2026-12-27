@@ -15,6 +15,11 @@ import { TIER, ITEMS, applyItem, applyDamage, hitBlock, poundBlock,
   SCARF_COLORS, P_SWITCH_TIME } from './systems.js';
 import { ARCHETYPES } from './levels.js';
 import { VoiceSystem } from './voice.js';
+import { WEATHERS, assignWeather, calcRank, betterRank, medalFor,
+  comboMultiplier, encodeGhost, decodeGhost, EDITOR_W, EDITOR_H, TILES,
+  encodeEditor, decodeEditor, validateEditor, ACHIEVEMENTS,
+  evaluateAchievements, COSTUMES, BOSS_NAMES, RIVAL, RIVAL_CUTSCENES }
+  from './v4.js';
 import { BgmSystem, slotForLevel } from './bgm.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
@@ -110,6 +115,7 @@ function resize() {
   // keep horizontal view width constant in portrait (and landscape)
   const tanH = (TUNING.cameraViewWidth / 2) / CAM_DIST;
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tanH / camera.aspect));
+  G.baseFov = camera.fov;
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
@@ -151,13 +157,13 @@ function ball(r, material, sx = 1, sy = 1, sz = 1) {
 }
 
 // ---------- player character (chibi courier, ~2.2 heads tall) ----------
-function buildPlayer() {
+function buildPlayer(opts = {}) {
   const g = new THREE.Group();
   const body = new THREE.Group(); g.add(body); // squash pivot at feet
-  const suit = mat(0xff7a59, { ramp: 'character', rim: 0.5 }),
-    skin = mat(0xffd9b3, { ramp: 'character', rim: 0.45 }),
-    capM = mat(0x2e9cca, { ramp: 'character', rim: 0.5 }),
-    scarfM = mat(0xffd93d, { ramp: 'character', rim: 0.45 }),
+  const suit = mat(opts.suit ?? 0xff7a59, { ramp: 'character', rim: 0.5 }),
+    skin = mat(opts.skin ?? 0xffd9b3, { ramp: 'character', rim: 0.45 }),
+    capM = mat(opts.cap ?? 0x2e9cca, { ramp: 'character', rim: 0.5 }),
+    scarfM = mat(opts.scarf ?? 0xffd93d, { ramp: 'character', rim: 0.45 }),
     dark = mat(0x2b2b3a, { ramp: 'character', rim: 0.25 }),
     white = mat(0xffffff, { ramp: 'character', rim: 0.4 });
   // torso: round belly suit + cream front + belt
@@ -173,7 +179,7 @@ function buildPlayer() {
   // big head + face cheated toward camera (+x/+z quadrant)
   const head = ball(0.37, skin, 1, 0.96, 0.98); head.position.y = 1.12; body.add(head);
   addOutline(head, 1.06);
-  const hair = ball(0.375, mat(0x6b4230, { ramp: 'character', rim: 0.4 }), 1, 0.72, 1);
+  const hair = ball(0.375, mat(opts.hair ?? 0x6b4230, { ramp: 'character', rim: 0.4 }), 1, 0.72, 1);
   hair.position.set(-0.05, 1.24, -0.03); body.add(hair);
   const cap = ball(0.39, capM, 1, 0.58, 1); cap.position.set(-0.02, 1.3, 0); body.add(cap);
   addOutline(cap, 1.05);
@@ -183,11 +189,11 @@ function buildPlayer() {
   capBadge.position.set(0.3, 1.38, 0.12); body.add(capBadge);
   for (const sd of [-1, 1]) { // hair tufts / ears
     const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.3, 8),
-      mat(0x6b4230, { ramp: 'character', rim: 0.4 }));
+      mat(opts.hair ?? 0x6b4230, { ramp: 'character', rim: 0.4 }));
     tuft.position.set(-0.14, 1.5, sd * 0.2); tuft.rotation.x = sd * 0.35;
     tuft.castShadow = true; body.add(tuft);
   }
-  const eyes = [];
+  const eyes = [], brows = [];
   for (const sd of [-1, 1]) {
     const eyeW = ball(0.085, white, 0.62, 1.25, 1);
     eyeW.position.set(0.3, 1.14, sd * 0.16); body.add(eyeW);
@@ -198,7 +204,7 @@ function buildPlayer() {
     const cheek = ball(0.075, mat(0xff9e9e, { ramp: 'character', rim: 0.3 }), 0.45, 0.65, 1);
     cheek.position.set(0.31, 1.0, sd * 0.24); body.add(cheek);
     const brow = roundedBox(0.05, 0.035, 0.13, dark, 0.015);
-    brow.position.set(0.33, 1.3, sd * 0.16); brow.rotation.x = sd * 0.15; body.add(brow);
+    brow.position.set(0.33, 1.3, sd * 0.16); brow.rotation.x = sd * 0.15; body.add(brow); brows.push(brow);
   }
   const nose = ball(0.04, mat(0xf2b98a, { ramp: 'character', rim: 0.4 }), 1, 0.8, 0.8);
   nose.position.set(0.38, 1.05, 0.02); body.add(nose);
@@ -216,11 +222,11 @@ function buildPlayer() {
   const stamp = ball(0.045, mat(0xff5c5c, { ramp: 'character', rim: 0.5 }), 1, 1, 0.4);
   stamp.position.set(-0.02, 0.66, -0.53); body.add(stamp);
   // arms (capsules) + hands, legs + oversized shoes
-  const feet = [], arms = [];
+  const feet = [], arms = [], legs = [];
   for (const sd of [-1, 1]) {
     const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.14, 4, 10), mat(0x3a5a8a, { ramp: 'character', rim: 0.4 }));
-    leg.position.set(0, 0.22, sd * 0.17); leg.castShadow = true; body.add(leg);
-    const shoe = roundedBox(0.42, 0.17, 0.24, mat(0xe94f4f, { ramp: 'character', rim: 0.55 }), 0.07);
+    leg.position.set(0, 0.22, sd * 0.17); leg.castShadow = true; body.add(leg); legs.push(leg);
+    const shoe = roundedBox(0.42, 0.17, 0.24, mat(opts.shoe ?? 0xe94f4f, { ramp: 'character', rim: 0.55 }), 0.07);
     shoe.position.set(0.07, 0.09, sd * 0.18); body.add(shoe); addOutline(shoe, 1.07);
     const sole = roundedBox(0.44, 0.06, 0.26, white, 0.025);
     sole.position.set(0.07, 0.03, sd * 0.18); body.add(sole);
@@ -250,11 +256,30 @@ function buildPlayer() {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.48, 24),
     new THREE.MeshBasicMaterial({ color: 0x241a3d, transparent: true, opacity: 0.34, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
-  g.scale.setScalar(1.24); // hero reads bigger in the portrait frame
+  g.scale.setScalar(1.24 * (opts.scale ?? 1)); // hero reads bigger in the portrait frame
   scene.add(g);
-  return { group: g, body, feet, arms, scarfSegs, scarfM, eyes, bubble, bubbleGlow, shadow, cape, suit, capM };
+  return { group: g, body, feet, arms, legs, brows, mouth, head, scarfSegs, scarfM, eyes, bubble, bubbleGlow, shadow, cape, suit, capM, baseScale: opts.scale ?? 1, baseSuit: opts.suit ?? 0xff7a59, baseCap: opts.cap ?? 0x2e9cca };
 }
 const playerMesh = buildPlayer();
+// v4: companion sibling マルミ (teal/pink, smaller) + rival ミント + TA ghost
+const companionMesh = buildPlayer({ suit: 0x2ec4b6, cap: 0xff8fa3, scarf: 0xfff3e0,
+  hair: 0x3a2a4a, shoe: 0x7a5fd0, scale: 0.9 });
+const rivalMesh = buildPlayer({ suit: 0x1f8a6e, cap: 0x14532d, scarf: 0x2ee6a8,
+  hair: 0x1c2a1e, shoe: 0x2b2b3a, scale: 1.06 });
+rivalMesh.group.visible = false; rivalMesh.shadow.visible = false;
+const ghostMesh = (() => {
+  const g = new THREE.Group();
+  const gm = new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true,
+    opacity: 0.38, depthWrite: false });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.55, 4, 12), gm);
+  body.position.y = 0.62; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), gm);
+  head.position.y = 1.28; g.add(head);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.39, 16, 10), gm);
+  cap.scale.y = 0.55; cap.position.y = 1.46; g.add(cap);
+  g.scale.setScalar(1.2); g.visible = false; scene.add(g);
+  return g;
+})();
 
 // ---------- particles (pooled Points) ----------
 const P_MAX = 700;
@@ -277,6 +302,25 @@ function burst(x, y, n, color, speed = 3.4, up = 2.4, gravity = -9) {
     Object.assign(p, { life: 0.45 + Math.random() * 0.5, x, y, z: (Math.random() - 0.5) * 0.7,
       vx: Math.cos(a) * s, vy: Math.abs(Math.sin(a)) * s * 0.7 + up * Math.random(),
       vz: (Math.random() - 0.5) * 1.6, g: gravity });
+    const idx = pi * 3;
+    pCol[idx] = _c.r; pCol[idx + 1] = _c.g; pCol[idx + 2] = _c.b;
+  }
+  pGeo.attributes.color.needsUpdate = true;
+}
+function confetti(x, y, n = 42) {
+  const cols = [0xff8fa3, 0xffd93d, 0x2ee6a8, 0x4fb3d9, 0xc39bff, 0xff7a59];
+  for (let i = 0; i < n; i++)
+    burst(x + (Math.random() - 0.5) * 1.6, y + Math.random() * 0.8, 1,
+      cols[i % cols.length], 2.6 + Math.random() * 2.4, 3.4, -5.5);
+}
+function ringBurst(x, y, color = 0xffffff) { // flat stomp/landing ring
+  if (settings.reducedMotion) return;
+  _c.set(color);
+  for (let i = 0; i < 16; i++) {
+    const pi = pCursor; const p = particles[pi]; pCursor = (pCursor + 1) % P_MAX;
+    const a = i / 16 * Math.PI * 2;
+    Object.assign(p, { life: 0.34, x, y: y + 0.06, z: Math.sin(a) * 0.5,
+      vx: Math.cos(a) * 3.6, vy: 0.5, vz: Math.sin(a) * 1.4, g: -3 });
     const idx = pi * 3;
     pCol[idx] = _c.r; pCol[idx + 1] = _c.g; pCol[idx + 2] = _c.b;
   }
@@ -350,6 +394,15 @@ const G = {
   clearTally: null, bird: { x: -2, y: 3, t: 0, fetchT: 0 }, autoCamX: 0,
   camX: 0, camY: 2.4, groundCamY: 0, lookX: 0, titlePan: 0,
   fpsEMA: 60, settingsFrom: 'title',
+  // v4 state
+  weather: null, weatherFx: null, lightShafts: null, lightningT: 0,
+  combo: 0, comboT: 0, bestComboRun: 0, nearMissCd: 0,
+  activeChar: 'maruo', partner: { x: -2, y: 0, vx: 0, vy: 0, facing: 1,
+    grounded: true, bubble: false, runPhase: 0, blinkT: 2 },
+  partnerStarMeshes: [], rival: null, raceResult: null,
+  modeTA: false, taGhost: [], taRecord: [], taSampleT: 0, bossRush: null,
+  bossIntroShown: false, camZoom: 0, camDip: 0, camTilt: 0, flyover: 0,
+  editor: null, mapTA: false, lastRank: null, hurtFaceT: 0, victoryT: 0,
 };
 const P = { // player sim state (x = centre, y = feet)
   x: 0, y: 0, vx: 0, vy: 0, facing: 1, grounded: false, groundPlat: null,
@@ -382,6 +435,7 @@ function disposeStage() {
   G.pBlockMeshes = []; G.itemMeshes = []; G.fireballMeshes = []; G.waterMeshes = [];
   G.lavaMeshes = []; G.parcelMesh = null; G.mailboxMesh = null; G.stampMesh = null;
   G.keyMesh = null; G.keyholeMesh = null;
+  G.weatherFx = null; G.lightShafts = null; G.partnerStarMeshes = [];
 }
 const DYNAMIC = new Set(['moving', 'buoyant', 'crumble', 'conveyor', 'donut', 'seesaw', 'rotating', 'line']);
 
@@ -1153,6 +1207,104 @@ function buildStage(level) {
     G.water = new THREE.Mesh(new THREE.PlaneGeometry(280, 90), makeWaterMaterial(A.water));
     G.water.rotation.x = -Math.PI / 2; G.water.position.y = -10.8; g.add(G.water);
   } else G.water = null;
+
+  // ===== v4 weather + time-of-day (per stage) =====
+  const wKey = level.weather || assignWeather(level.world, level.stage, level.kind);
+  const Wx = WEATHERS[wKey] || WEATHERS.clear;
+  G.weather = { key: wKey, ...Wx };
+  const fxOn = settings.weatherFx !== false;
+  if (fxOn && level.kind !== 'cave') {
+    skyMat.uniforms.uZenith.value.set(Wx.sky[0]);
+    skyMat.uniforms.uMid.value.set(Wx.sky[1]);
+    skyMat.uniforms.uHorizon.value.set(Wx.sky[2]);
+    skyMat.uniforms.uSunColor.value.set(Wx.sun);
+    scene.fog.color.set(Wx.fog);
+    scene.fog.near = Wx.fogNear; scene.fog.far = Wx.fogFar;
+    sun.color.set(Wx.sun); sun.intensity = Wx.sunI;
+    hemi.intensity = Wx.hemiI;
+    renderer.toneMappingExposure = Wx.exposure;
+    document.documentElement.style.setProperty('--world-tint', Wx.tint);
+    if (G.sunGlow) { G.sunGlow.material.color.set(Wx.sun);
+      G.sunGlow.material.opacity = Wx.dark ? 0.3 : 0.5; }
+    if (G.water?.material?.uniforms?.uColor)
+      G.water.material.uniforms.uColor.value.set(Wx.dark ? 0x14586e : 0x35c4dc);
+  }
+  G.weatherFx = null; G.lightShafts = null;
+  if (fxOn && !LOWFX && Wx.particle !== 'none') {
+    const n = Wx.particle === 'rain' ? 170 : 240;
+    const seeds = Array.from({ length: n }, () => ({
+      x: rng() * 26 - 13, y: rng() * 26 - 13, z: -3.5 + rng() * 3.2,
+      ph: rng() * 6.28, sp: 0.7 + rng() * 0.9 }));
+    if (Wx.particle === 'rain') {
+      const pos = new Float32Array(n * 6);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+        color: Wx.particleColor, transparent: true, opacity: 0.55 }));
+      lines.frustumCulled = false; lines.userData.seeds = seeds;
+      g.add(lines); G.weatherFx = lines;
+    } else {
+      const pos = new Float32Array(n * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+        color: Wx.particleColor, size: Wx.particle === 'petals' ? 0.17 : 0.13,
+        map: glowTexture(), transparent: true, depthWrite: false,
+        opacity: Wx.particle === 'fireflies' ? 0.95 : 0.8,
+        blending: Wx.particle === 'fireflies'
+          ? THREE.AdditiveBlending : THREE.NormalBlending }));
+      pts.frustumCulled = false; pts.userData.seeds = seeds;
+      g.add(pts); G.weatherFx = pts;
+    }
+  }
+  // light shafts behind play plane (clear / sunset / petals)
+  if (fxOn && !LOWFX && ['clear', 'sunset', 'petals'].includes(wKey)) {
+    const grp = new THREE.Group();
+    const shaftMat = new THREE.MeshBasicMaterial({ color: Wx.sun, transparent: true,
+      opacity: wKey === 'sunset' ? 0.07 : 0.045, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide, fog: false });
+    for (let i = 0; i < 5; i++) {
+      const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1.1 + i * 0.5, 34), shaftMat);
+      shaft.position.set(-11 + i * 5.4, 6, -16 - i * 2);
+      shaft.rotation.z = 0.38; grp.add(shaft);
+    }
+    g.add(grp); G.lightShafts = grp;
+  }
+  // night sky dressing for night/storm even outside world 6
+  if (fxOn && Wx.dark && !g.getObjectByName('stars')) {
+    const n = 420, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = rng() * 220 - 40; pos[i * 3 + 1] = rng() * 46 - 8;
+      pos[i * 3 + 2] = -52 - rng() * 24;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const stars = new THREE.Points(geo, new THREE.PointsMaterial({
+      color: 0xffffff, size: 0.27, fog: false, transparent: true, opacity: 0.9 }));
+    stars.name = 'stars'; stars.frustumCulled = false; g.add(stars);
+  }
+
+  // ===== v4 partner stars (マルミ only) =====
+  G.partnerStarMeshes = [];
+  if (level.mode === 'stage' || level.mode === 'editor') {
+    const plats = level.platforms.filter(pp => !pp.bonus && pp.w > 2.4);
+    for (const frac of [0.38, 0.72]) {
+      const pp = plats[Math.min(plats.length - 1,
+        Math.max(1, Math.floor(plats.length * frac)))];
+      if (!pp) continue;
+      const star = { x: pp.x + pp.w / 2, y: pp.y + 3.1, taken: false, frac };
+      const grp = new THREE.Group();
+      const core = new THREE.Mesh(jitterGeometry(new THREE.OctahedronGeometry(0.34, 0), 0.02),
+        mat(0x2ec4b6, { emissive: 0x0a7a6e, emissiveIntensity: 0.9,
+          ramp: 'character', rim: 0.65, flatShading: true }));
+      core.castShadow = true; addOutline(core, 1.12); grp.add(core);
+      grp.add(makeGlow(0x2ec4b6, 1.9, 0.6));
+      grp.position.set(star.x, star.y, 0);
+      g.add(grp);
+      G.partnerStarMeshes.push({ star, mesh: grp, inner: core });
+    }
+    level.partnerStars = G.partnerStarMeshes.map(m => m.star);
+  }
 }
 
 function buildEnemy(en) {
@@ -1417,7 +1569,7 @@ function collectCoin(coin) {
   save.coinBank = bank.bank;
   if (bank.livesGained) gainLife(coin.x, coin.y);
   audio.coin(panOf(coin.x)); flyCoinToHud(coin.x, coin.y);
-  burst(coin.x, coin.y, 6, 0xffc93d, 1.8, 1.2);
+  burst(coin.x, coin.y, 9, 0xffc93d, 2, 1.4); burst(coin.x, coin.y, 4, 0xffffff, 1.2, 1.8, -3);
   updateHud();
 }
 
@@ -1503,6 +1655,125 @@ function dropReserve() {
   audio.sprout(); updateHud();
 }
 
+// ---------- v4 helpers: achievements / combo / companion / rival ----------
+const charJumpMult = () => G.activeChar === 'marumi' ? 1.13 : 1;
+const charSpeedMult = () => G.activeChar === 'marumi' ? 0.92 : 1;
+function checkAchievements() {
+  try {
+    const fresh = evaluateAchievements(save, save.stats);
+    for (const id of fresh) {
+      save.achievements[id] = Date.now();
+      const a = ACHIEVEMENTS.find(x => x.id === id);
+      if (a) setTimeout(() => toast(`🏆 実績解除！ ${a.icon} ${a.name}`, 3400), 1150);
+      audio.fanfare?.();
+    }
+    if (fresh.length) persist();
+    return fresh;
+  } catch { return []; }
+}
+function bumpCombo(x, y) {
+  G.combo++; G.comboT = 2.6;
+  G.bestComboRun = Math.max(G.bestComboRun, G.combo);
+  save.stats.maxCombo = Math.max(save.stats.maxCombo, G.combo);
+  const el = $('combo-meter');
+  if (G.combo >= 2) {
+    el.textContent = `🔥 ${G.combo}コンボ ×${comboMultiplier(G.combo).toFixed(1)}`;
+    el.classList.remove('hidden', 'punch'); void el.offsetWidth; el.classList.add('punch');
+    popup(x, y + 0.7, `${G.combo}コンボ！`, '#ffb340');
+  }
+  if (G.combo >= 5) checkAchievements();
+}
+function switchCharacter() {
+  if (G.state !== 'playing' || P.dead || G.goalState) return;
+  const q = G.partner;
+  [P.x, q.x] = [q.x, P.x]; [P.y, q.y] = [q.y, P.y];
+  [P.vx, q.vx] = [q.vx, P.vx]; [P.vy, q.vy] = [q.vy, P.vy];
+  P.grounded = q.grounded; q.bubble = false;
+  G.activeChar = G.activeChar === 'maruo' ? 'marumi' : 'maruo';
+  save.stats.switches++; persist();
+  burst(P.x, P.y + 0.8, 18, 0x2ec4b6, 2.6, 2.2); ringBurst(P.x, P.y, 0x2ec4b6);
+  popup(P.x, P.y + 2.1, G.activeChar === 'marumi' ? 'マルミに交代！' : 'マルオに交代！', '#7fe8d8');
+  audio.warp(); haptic(25); voice.play(8, { throttleMs: 3000 });
+  G.camX = P.x + 1.2; G.groundCamY = P.y;
+  checkAchievements(); updateHud();
+}
+function groundTopAt(x, yMax) {
+  let best = null;
+  for (const r of solidsNear(x, 3))
+    if (x > r.left - 0.15 && x < r.right + 0.15 && r.top <= yMax + 0.4)
+      best = Math.max(best ?? -999, r.top);
+  return best;
+}
+function updatePartner(dt) {
+  const q = G.partner, level = G.level;
+  if (!level || G.state !== 'playing') return;
+  const tx = P.x - P.facing * 1.25, ty = P.y;
+  if (q.bubble) { // rescue bubble floats back to hero
+    q.x = lerp(q.x, P.x - P.facing * 0.9, dt * 2.6);
+    q.y = lerp(q.y, P.y + 0.4, dt * 2.6);
+    if (Math.hypot(q.x - P.x, q.y - P.y) < 1.3) {
+      q.bubble = false; q.vy = 0; burst(q.x, q.y + 0.7, 12, 0x9fe8ff, 2, 1.4);
+      popup(q.x, q.y + 1.9, 'ただいま！', '#9fe8ff');
+    }
+    return;
+  }
+  const dx = tx - q.x;
+  const wantVx = clamp(dx * 3.2, -8.6, 8.6);
+  q.vx = lerp(q.vx, Math.abs(dx) < 0.25 ? 0 : wantVx, dt * 7);
+  if (Math.abs(q.vx) > 0.4) q.facing = Math.sign(q.vx);
+  q.vy -= 34 * dt;
+  const topHere = groundTopAt(q.x + q.facing * 0.7, q.y + 0.5);
+  if (q.grounded && (ty > q.y + 1.1 || topHere === null || topHere < q.y - 2.2) &&
+      Math.abs(dx) > 0.8) { q.vy = 12.5; q.grounded = false; }
+  q.x += q.vx * dt; q.y += q.vy * dt;
+  const top = groundTopAt(q.x, q.y + 0.6);
+  if (top !== null && q.vy <= 0 && q.y <= top + 0.05 && q.y > top - 1.6) {
+    q.y = top; q.vy = 0; q.grounded = true;
+  } else q.grounded = false;
+  if (Math.abs(q.vx) > 0.5 && q.grounded) q.runPhase += dt * (6 + Math.abs(q.vx));
+  if (q.y < Math.min(level.killY, P.y - 15) || Math.hypot(q.x - P.x, q.y - P.y) > 17) {
+    q.bubble = true; q.x = P.x - P.facing * 3.4; q.y = P.y - 2.5;
+    popup(q.x, q.y + 1.8, '🫧 たすけて〜', '#9fe8ff');
+  }
+  // partner stars: only マルミ (active) can collect
+  for (const { star } of G.partnerStarMeshes) {
+    if (star.taken) continue;
+    if (Math.abs(P.x - star.x) < 0.85 && Math.abs(P.y + 0.8 - star.y) < 1.15) {
+      if (G.activeChar === 'marumi') {
+        star.taken = true;
+        const key = `${level.world}-${level.stage}-${star.frac}`;
+        if (!save.partnerStars[key]) save.partnerStars[key] = true;
+        addScore(1500, star.x, star.y + 0.8, '★ マルミスター +1500');
+        confetti(star.x, star.y, 26); audio.fanfare(); voice.play(27);
+        persist(); checkAchievements();
+      } else if (!star._hinted) {
+        star._hinted = true;
+        popup(star.x, star.y + 0.9, 'マルミで取れるよ ⇄', '#7fe8d8');
+      }
+    }
+  }
+}
+function updateRival(dt) {
+  const r = G.rival;
+  if (!r || G.state !== 'playing') return;
+  if (r.mode === 'race' && !r.finished) {
+    r.x += r.speed * dt;
+    const top = groundTopAt(r.x, r.y + 2.2);
+    if (top !== null) r.y = lerp(r.y, top, dt * 10);
+    r.runPhase += dt * 11;
+    if (G.level.goal && r.x >= G.level.goal.x - 1) {
+      r.finished = true;
+      if (!G.goalState) { G.raceResult = 'lose';
+        popup(r.x, r.y + 2.4, `${RIVAL.name}「${RIVAL.lines.lose[0]}」`, '#7fe8d8'); }
+    }
+  } else if (r.mode === 'taunt' && !r.taunted &&
+             Math.abs(P.x - r.x) < 6 && Math.abs(P.y - r.y) < 4) {
+    r.taunted = true;
+    popup(r.x, r.y + 2.5, `${RIVAL.name}「${RIVAL.lines.taunt[(G.level.world + G.level.stage) % RIVAL.lines.taunt.length]}」`, '#7fe8d8');
+    voice.play(8, { throttleMs: 6000 });
+  }
+}
+
 // ---------- level start / intro / respawn / death ----------
 function startLevel(level, opts = {}) {
   G.level = level;
@@ -1525,14 +1796,58 @@ function startLevel(level, opts = {}) {
   G.camX = P.x + 1.2; G.groundCamY = P.y; G.camY = P.y + 2.4; G.lookX = 0;
   G.autoCamX = G.camX;
   G.bird = { x: P.x - 2, y: P.y + 3, t: 0, fetchT: 0 };
+  // v4 init: companion, combo, TA ghost, rival, boss intro
+  G.activeChar = 'maruo';
+  G.partner = { x: P.x - 1.6, y: P.y, vx: 0, vy: 0, facing: 1,
+    grounded: true, bubble: false, runPhase: 0, blinkT: 2 };
+  G.combo = 0; G.comboT = 0; G.bestComboRun = 0; G.nearMissCd = 0;
+  G.bossIntroShown = false; G.victoryT = 0; G.hurtFaceT = 0;
+  $('combo-meter').classList.add('hidden');
+  $('boss-bar').classList.add('hidden');
+  G.modeTA = !!opts.ta;
+  G.taRecord = []; G.taSampleT = 0;
+  G.taGhost = G.modeTA
+    ? decodeGhost(save.ghosts[`${level.world}-${level.stage}`] || '') : [];
+  ghostMesh.visible = false;
+  const banner = $('mode-banner');
+  if (G.modeTA) {
+    const best = save.taBest[`${level.world}-${level.stage}`];
+    banner.textContent = `⏱ タイムアタック${best ? `　ベスト ${fmtTime(best)}` : ''}　ゴーストと競争！`;
+    banner.classList.remove('hidden');
+  } else if (G.bossRush) {
+    banner.textContent = `👑 ボスラッシュ ${G.bossRush.idx + 1}/${G.bossRush.worlds.length}`;
+    banner.classList.remove('hidden');
+  } else banner.classList.add('hidden');
+  // rival: race on some stages, taunt near goal on others
+  G.rival = null; G.raceResult = null; rivalMesh.group.visible = false;
+  if (level.mode === 'stage' && !level.isBoss && !G.modeTA) {
+    const raceStage = (level.stage === 4 || level.stage === 6);
+    const gx = level.goal ? level.goal.x : level.length;
+    G.rival = raceStage
+      ? { mode: 'race', x: P.x + 2.5, y: P.y, speed: 3.1 + level.world * 0.32,
+          runPhase: 0, finished: false }
+      : { mode: 'taunt', x: gx - 5.5, y: level.goal?.y ?? P.y,
+          runPhase: 0, taunted: false };
+    rivalMesh.group.visible = true;
+  }
   $('stage-name').textContent = level.name;
   applyScarfColor();
   updateHud();
   if (opts.intro && level.mode === 'stage') {
-    G.pendingLevel = level; G.introTimer = 1.5;
+    G.pendingLevel = level;
+    G.flyover = settings.reducedMotion ? 0 : 1;
+    G.introTimer = G.flyover ? 1.9 : 1.5;
     $('intro-world').textContent = `WORLD ${level.world}-${level.stage}`;
     $('intro-name').textContent = level.archetype.name;
-    $('intro-lives').textContent = `🧢 マルオ × ${save.lives}`;
+    $('intro-lives').textContent = `🧢 マルオ × ${save.lives}　🧣 マルミ同行中`;
+    $('intro-weather').textContent = G.weather
+      ? `${G.weather.icon} ${G.weather.label}` : '';
+    const bossEl = $('intro-boss');
+    if (level.isBoss && BOSS_NAMES[level.world]) {
+      bossEl.textContent = `👑 ${BOSS_NAMES[level.world].name}「${BOSS_NAMES[level.world].title}」 HP ${'♥'.repeat(level.boss?.hp || 3)}`;
+      bossEl.classList.remove('hidden');
+    } else bossEl.classList.add('hidden');
+    if (G.flyover) { G.camX = Math.min(level.length * 0.55, P.x + 26); G.camY = P.y + 5; }
     setState('intro');
     voice.play(4);
   } else {
@@ -1557,6 +1872,8 @@ function respawn() {
   G.camX = P.x + 1.2; G.autoCamX = G.camX; G.groundCamY = G.checkpoint.y;
   G.timeLeft = Math.max(G.timeLeft, 90);
   playerMesh.group.visible = true;
+  G.partner.x = P.x - 1.6; G.partner.y = P.y; G.partner.bubble = false;
+  G.partner.vx = G.partner.vy = 0;
   burst(P.x, P.y + 0.6, 16, 0xffffff, 2.4, 2);
   playLevelMusic(G.level);
   updateHud();
@@ -1565,8 +1882,16 @@ function die(cause = 'damage') {
   if (G.attract) { stopAttract(); return; }
   if (P.dead || G.clearTimer > 0 || G.goalState) return;
   if (G.level.mode === 'endless') { finishEndless(); return; }
+  if (G.level.mode === 'editor') { // test play: free respawn, no lives lost
+    P.x = G.checkpoint.x; P.y = G.checkpoint.y + 0.05; P.vx = P.vy = 0;
+    P.invuln = 1.6; G.camX = P.x + 1.2; G.groundCamY = P.y;
+    G.partner.x = P.x - 1.6; G.partner.y = P.y; G.partner.bubble = false;
+    burst(P.x, P.y + 0.6, 14, 0xffffff, 2.2, 1.8); toast('🛠 テストプレイ：スタートに戻ったよ');
+    return;
+  }
   P.dead = true; G.damage++;
-  save.lives--; persist();
+  if (!G.modeTA) save.lives--;
+  persist();
   P.carry = null; P.carryKind = null;
   audio.death(); haptic([60, 40, 60]);
   voice.play(cause === 'fall' ? 36 : 37);
@@ -1583,7 +1908,7 @@ function hurt(fromX, isFall = false) {
     audio.powerup(); popup(P.x, P.y + 1.8, 'バリアが守った！', '#9fe8ff');
     burst(P.x, P.y + 0.7, 18, 0x9fe8ff); updateHud(); return;
   }
-  G.damage++;
+  G.damage++; G.hurtFaceT = 0.9; G.combo = 0; $('combo-meter').classList.add('hidden');
   { const f = $('damage-flash'); f.classList.remove('flash'); void f.offsetWidth; f.classList.add('flash'); }
   const res = applyDamage(P.tier);
   if (res.dead) { die('damage'); return; }
@@ -1655,8 +1980,14 @@ function hitBlockFromBelow(b) {
 function killEnemy(en, how = 'stomp') {
   if (!en.alive) return;
   en.alive = false;
-  const pts = en.type === 'boss' ? 5000 : chainScore(Math.min(P.chain, 10)).points || 100;
+  let pts = en.type === 'boss' ? 5000 : chainScore(Math.min(P.chain, 10)).points || 100;
   if (how === 'shell' || how === 'stomp') P.chain++;
+  if (!G.attract) {
+    save.stats.stomps++;
+    bumpCombo(en.x, en.y + 1.2);
+    pts = Math.round(pts * comboMultiplier(G.combo));
+    if (how === 'stomp') ringBurst(en.x, en.y + 0.15, 0xffd93d);
+  }
   addScore(pts, en.x, en.y + 1.3, en.type === 'boss' ? `ボス撃破！ +${pts}` : `+${pts}`);
   burst(en.x, en.y + 0.6, en.type === 'boss' ? 52 : 16,
     en.type === 'boss' ? 0xff8fa3 : 0xffd93d, 4, 3);
@@ -1714,7 +2045,7 @@ function stepSim(dt) {
     return;
   }
   // stage timer countdown
-  if (level.mode !== 'endless' && !G.attract) {
+  if (level.mode !== 'endless' && level.mode !== 'editor' && !G.attract && !G.modeTA) {
     G.timeLeft -= dt;
     if (G.timeLeft <= 60 && !G.hurryWarned) {
       G.hurryWarned = true; bgm.setHurry(true); audio.hurryWarn(); voice.play(39);
@@ -1798,7 +2129,7 @@ function stepSim(dt) {
   // water check
   const inWater = level.waterZones.some(z =>
     P.x > z.x && P.x < z.x + z.w && P.y > z.y && P.y < z.surfaceY);
-  if (inWater && !P.swimming) { P.swimming = true; audio.swim(); burst(P.x, P.y + 0.4, 12, 0x7fe8ff, 2, 1.6); }
+  if (inWater && !P.swimming) { P.swimming = true; audio.swim(); burst(P.x, P.y + 0.4, 20, 0x7fe8ff, 2.6, 2.2); ringBurst(P.x, P.y + 0.35, 0x7fe8ff); }
   if (!inWater && P.swimming) { P.swimming = false; voice.play(21); }
 
   const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -1854,9 +2185,9 @@ function stepSim(dt) {
   // ---- horizontal movement: momentum, walk/run, skid ----
   if (dir && !P.crouch) P.facing = dir;
   const onIce = P.grounded && P.groundPlat?.type === 'ice';
-  const maxSpeed = P.swimming ? TUNING.swimSpeed
+  const maxSpeed = (P.swimming ? TUNING.swimSpeed
     : (input.run || P.starT > 0) ? TUNING.runSpeed * (P.starT > 0 ? 1.18 : 1)
-    : TUNING.walkSpeed;
+    : TUNING.walkSpeed) * charSpeedMult();
   P.skidding = false;
   if (P.climbing) {
     P.vx = 0;
@@ -1907,7 +2238,7 @@ function stepSim(dt) {
       P.y += P.vy * dt;
       if (P.buffer > 0) {
         P.climbing = false; P.buffer = 0;
-        P.vy = phys.jumpVelocity * 0.92; P.vx = (dir || P.facing) * 4.4;
+        P.vy = phys.jumpVelocity * charJumpMult() * 0.92; P.vx = (dir || P.facing) * 4.4;
         audio.jump(panOf(P.x));
       }
       if (P.y <= vineNear.y) { P.climbing = false; P.grounded = true; }
@@ -1919,7 +2250,7 @@ function stepSim(dt) {
   if (input.spinQueued) {
     input.spinQueued = false;
     if ((P.grounded || P.coyote > 0) && !P.swimming && !P.climbing) {
-      P.vy = phys.jumpVelocity * TUNING.spinJumpMult * (1 + speedRatio * 0.1);
+      P.vy = phys.jumpVelocity * charJumpMult() * TUNING.spinJumpMult * (1 + speedRatio * 0.1);
       P.spinning = true; P.grounded = false; P.groundPlat = null; P.coyote = 0;
       P.squash = -0.3; audio.spin(); audio.jump(panOf(P.x)); voice.play(13);
       burst(P.x, P.y + 0.1, 8, 0x7fe8ff, 2, 0.6);
@@ -1937,23 +2268,23 @@ function stepSim(dt) {
       const running = Math.abs(P.vx) > TUNING.tripleMinSpeed;
       if (P.crouch || (input.down && Math.abs(P.vx) > 3.4)) { // long jump
         P.vx = P.facing * TUNING.longJumpVx;
-        P.vy = phys.jumpVelocity * TUNING.longJumpMult;
+        P.vy = phys.jumpVelocity * charJumpMult() * TUNING.longJumpMult;
         P.tripleChain = 0; voice.play(12);
         popup(P.x, P.y + 1.8, '幅跳び！', '#7fe8ff');
       } else if (running && P.landT < TUNING.tripleWindow && P.tripleChain >= 1) {
         P.tripleChain++;
         if (P.tripleChain >= 3) {
-          P.vy = phys.jumpVelocity * (1 + TUNING.runJumpBoost) * TUNING.tripleJumpMult;
+          P.vy = phys.jumpVelocity * charJumpMult() * (1 + TUNING.runJumpBoost) * TUNING.tripleJumpMult;
           P.tripleChain = 0; voice.play(11);
           popup(P.x, P.y + 1.9, '三段跳び！', '#ffd93d');
           burst(P.x, P.y + 0.1, 12, 0xffd93d, 2.4, 0.8);
         } else {
-          P.vy = phys.jumpVelocity * (1 + speedRatio * TUNING.runJumpBoost) * 1.08;
+          P.vy = phys.jumpVelocity * charJumpMult() * (1 + speedRatio * TUNING.runJumpBoost) * 1.08;
           voice.play(10);
         }
       } else {
         P.tripleChain = running ? 1 : 0;
-        P.vy = phys.jumpVelocity * (1 + speedRatio * TUNING.runJumpBoost) *
+        P.vy = phys.jumpVelocity * charJumpMult() * (1 + speedRatio * TUNING.runJumpBoost) *
           (P.springShoesT > 0 ? 1.24 : 1);
         voice.play(9);
       }
@@ -1962,7 +2293,7 @@ function stepSim(dt) {
       burst(P.x, P.y + 0.08, 7, 0xffffff, 1.7, 0.5);
     } else if (P.wallDir !== 0) { // wall jump
       P.buffer = 0;
-      P.vy = phys.jumpVelocity * TUNING.wallJumpMult;
+      P.vy = phys.jumpVelocity * charJumpMult() * TUNING.wallJumpMult;
       P.vx = -P.wallDir * TUNING.wallJumpVx;
       P.facing = -P.wallDir; P.spinning = false;
       audio.wallJump(); voice.play(14);
@@ -2103,13 +2434,15 @@ function stepSim(dt) {
         P.poundState = 0;
         audio.pound(); voice.play(16); shake(0.55); haptic(45);
         burst(P.x, P.y + 0.1, 22, 0xffffff, 4.2, 0.8);
+        ringBurst(P.x, P.y, 0xffd93d); G.camDip = 0.3;
         for (const en of level.enemies)
           if (en.alive && Math.abs(en.x - P.x) < 2.1 && Math.abs(en.y - P.y) < 0.8 &&
               !['boss', 'crusher', 'plant', 'ghost'].includes(en.type))
             killEnemy(en, 'pound');
       } else if (fallSpeed < -6) {
         P.squash = clamp(-fallSpeed / 42, 0.18, 0.42);
-        audio.land(); burst(P.x, P.y + 0.06, 8, 0xffffff, 1.9, 0.45);
+        audio.land(); burst(P.x, P.y + 0.06, 10, 0xffffff, 2.1, 0.5);
+        if (fallSpeed < -11) { ringBurst(P.x, P.y, 0xffffff); G.camDip = 0.22; }
       }
       P.spinning = false;
     }
@@ -2166,6 +2499,51 @@ function stepSim(dt) {
   if (P.y < Math.min(level.killY, G.checkpoint.y - 19) && P.y > -200) hurt(P.x, true);
   if (P.y < -80 && !(level.bonus && P.x > 3000)) hurt(P.x, true);
 
+  // v4 per-step: combo decay, companion, rival, ghost record, juice
+  if (G.comboT > 0) { G.comboT -= dt;
+    if (G.comboT <= 0) { G.combo = 0; $('combo-meter').classList.add('hidden'); } }
+  G.nearMissCd = Math.max(0, G.nearMissCd - dt);
+  G.hurtFaceT = Math.max(0, G.hurtFaceT - dt);
+  updatePartner(dt);
+  updateRival(dt);
+  if (G.modeTA && !P.dead) {
+    G.taSampleT -= dt;
+    if (G.taSampleT <= 0) { G.taSampleT = 1 / 15;
+      G.taRecord.push([G.time, P.x, P.y, P.facing]); }
+  }
+  if (P.grounded && Math.abs(P.vx) > 5.4 && Math.random() < 0.55)
+    burst(P.x - P.facing * 0.35, P.y + 0.07, 1, 0xffffff, 0.7, 0.35, -1.5);
+  if (P.skidding && Math.random() < 0.8)
+    burst(P.x + P.facing * 0.4, P.y + 0.07, 2, 0xffe9c9, 1.1, 0.5, -2);
+  if (!P.grounded && P.vy < -3 && G.nearMissCd <= 0 && P.invuln <= 0) {
+    for (const en of level.enemies) {
+      if (!en.alive || en.type === 'boss') continue;
+      const ddx = Math.abs(en.x - P.x), ddy = P.y - en.y;
+      if (ddx > 0.55 && ddx < 1.05 && ddy > 0.7 && ddy < 1.5) {
+        G.nearMissCd = 1.6;
+        addScore(150, P.x, P.y + 1.9, 'ニアミス！ +150');
+        burst(P.x, P.y + 0.5, 8, 0x7fe8ff, 2, 1.2);
+        break;
+      }
+    }
+  }
+  // boss intro + HP bar when arena reached
+  if (level.boss?.alive && Math.abs(P.x - level.boss.x) < 11) {
+    if (!G.bossIntroShown) {
+      G.bossIntroShown = true;
+      const bn = BOSS_NAMES[level.world];
+      if (bn) popup(level.boss.x, level.boss.y + 3.6,
+        `👑 ${bn.name}「${bn.title}」`, '#ffb3c7');
+      audio.sting?.(); shake(0.35);
+    }
+    const bar = $('boss-bar');
+    bar.classList.remove('hidden');
+    $('boss-name').textContent = BOSS_NAMES[level.world]
+      ? `👑 ${BOSS_NAMES[level.world].name}` : '👑 ボス';
+    $('boss-pips').textContent = '♥'.repeat(Math.max(0, level.boss.hp)) +
+      '♡'.repeat(Math.max(0, 3 - level.boss.hp));
+  } else if (!level.boss?.alive) $('boss-bar').classList.add('hidden');
+
   updateEnemies(dt);
   updateItems(dt);
   if (level.boss?.alive && level.boss.hp <= 1 && bgm.currentSlot === 'boss')
@@ -2196,6 +2574,8 @@ function stepSim(dt) {
       const frac = clamp((P.y - level.goal.y) / level.goal.poleH, 0, 1);
       const bonus = flagBonus(frac);
       G.goalState = { phase: 'slide', t: 0, bonus, frac };
+      if (G.rival?.mode === 'race' && !G.rival.finished) G.raceResult = 'win';
+      G.victoryT = 2.4; confetti(P.x, P.y + 1.6, 36);
       addScore(bonus.points, level.goal.x, P.y + 1.6,
         bonus.label ? `${bonus.label} +${bonus.points}` : `+${bonus.points}`);
       audio.goal(); haptic([30, 60, 30]);
@@ -2814,6 +3194,7 @@ function updateItems(dt) {
         Math.abs(parcel.x - level.mailbox.x) < 1.15 &&
         Math.abs(parcel.y - level.mailbox.y) < 2.0) {
       level.mailbox.delivered = true; G.parcelDelivered = true;
+      save.stats.parcels++; checkAchievements();
       parcel.state = 'delivered';
       if (P.carryKind === 'parcel') { P.carry = null; P.carryKind = null; }
       audio.fanfare(); voice.play(32);
@@ -2859,39 +3240,124 @@ function showClear() {
   const level = G.level;
   bgm.setHurry(false);
   bgm.jingle('clear');
+  G.victoryT = 2.2;
+  confetti(P.x, P.y + 2.2, 46);
+  setTimeout(() => confetti(P.x + 2, P.y + 3, 34), 420);
+  // editor test play clear -> back to editor
+  if (level.mode === 'editor') {
+    toast(`🛠 「${level.name}」クリア！ 工房に戻るよ`, 3000);
+    audio.fanfare(); voice.play(43);
+    setTimeout(() => { loadTitleBackdrop(); setState('editor'); }, 1400);
+    setState('clear');
+    $('clear-title').textContent = '🛠 テストクリア！';
+    $('clear-rank').textContent = '';
+    $('clear-stars').innerHTML = '';
+    $('clear-stats').innerHTML = `⏱ ${fmtTime(G.time)}　🪙 ${G.coins}/${level.coins.length}`;
+    $('btn-next').classList.add('hidden');
+    return;
+  }
+  const rankRes = calcRank({ time: G.time, parTime: level.parTime,
+    coins: G.coins, totalCoins: Math.max(1, level.coins.length),
+    gems: G.gems, damage: G.damage, stamp: G.stampGot,
+    parcel: G.parcelDelivered });
+  G.lastRank = rankRes.rank;
   let stars = 0;
-  const timeBonus = Math.max(0, Math.floor(G.timeLeft)) * 10;
+  const timeBonus = G.modeTA ? 0 : Math.max(0, Math.floor(G.timeLeft)) * 10;
   const coinBonus = G.coins * 100;
-  const total = G.score + timeBonus + coinBonus;
-  if (level.mode === 'stage') {
+  const raceBonus = G.raceResult === 'win' ? 3000 : 0;
+  const total = G.score + timeBonus + coinBonus + raceBonus;
+  const key = `${level.world}-${level.stage}`;
+  let taLine = '';
+  if (G.modeTA && level.mode === 'stage') {
+    stars = recordClear(save, level, { coins: G.coins, gems: G.gems,
+      time: G.time, damage: G.damage, stamp: G.stampGot,
+      secret: G.secretClear, rank: rankRes.rank });
+    const prevBest = save.taBest[key];
+    const medal = medalFor(G.time, level.parTime);
+    if (!prevBest || G.time < prevBest) {
+      save.taBest[key] = G.time;
+      save.ghosts[key] = encodeGhost(G.taRecord);
+      taLine = `⏱ 自己ベスト更新！ ${fmtTime(G.time)}（ゴースト保存）`;
+    } else taLine = `⏱ ${fmtTime(G.time)}（ベスト ${fmtTime(prevBest)}）`;
+    if (medal) {
+      taLine += `　${medal === 'gold' ? '🥇' : medal === 'silver' ? '🥈' : '🥉'}`;
+      if (medal === 'gold') save.stats.taGolds++;
+    }
+  } else if (level.mode === 'stage') {
     stars = recordClear(save, level, { coins: G.coins, gems: G.gems, time: G.time,
-      damage: G.damage, stamp: G.stampGot, secret: G.secretClear });
+      damage: G.damage, stamp: G.stampGot, secret: G.secretClear,
+      rank: rankRes.rank });
   } else if (level.mode === 'daily') {
     stars = 1 + (G.gems >= 2 || G.coins / Math.max(1, level.coins.length) >= 0.7 ? 1 : 0)
       + (G.time <= level.parTime || G.damage === 0 ? 1 : 0);
-    save.daily[level.dailyKey] = { stars, time: G.time };
+    save.daily[level.dailyKey] = { stars, time: G.time, rank: rankRes.rank };
     save.totalCoins += G.coins;
+    save.stats.dailyClears++;
   }
+  if (rankRes.rank === 'S') save.stats.sRanks++;
+  if (G.damage === 0) save.stats.noDamageClears++;
+  if (G.time <= level.parTime * 0.7) save.stats.fastClears++;
   persist();
-  const isEnding = level.mode === 'stage' && level.world === 6 && level.stage === 8;
+  checkAchievements();
+  const isEnding = level.mode === 'stage' && level.world === 6 && level.stage === 8
+    && !G.bossRush;
   if (isEnding) { showEnding(total); return; }
-  $('clear-title').textContent = G.secretClear ? '🔑 ひみつの出口クリア！'
+  // boss rush progression
+  if (G.bossRush) {
+    G.bossRush.time += G.time;
+    const last = G.bossRush.idx >= G.bossRush.worlds.length - 1;
+    if (last) {
+      const prev = save.bossRushBest;
+      if (!prev || G.bossRush.time < prev) save.bossRushBest = G.bossRush.time;
+      save.stats.bossRushClears++; persist(); checkAchievements();
+      $('clear-title').textContent = '👑 ボスラッシュ制覇！';
+      $('clear-rank').textContent = rankRes.rank;
+      $('clear-rank').className = `rank-${rankRes.rank}`;
+      $('clear-stars').innerHTML = '👑'.repeat(G.bossRush.worlds.length);
+      $('clear-stats').innerHTML =
+        `⏱ 合計 ${fmtTime(G.bossRush.time)}（ベスト ${fmtTime(save.bossRushBest)}）<br>` +
+        `🏆 スコア ${total.toLocaleString()}`;
+      $('btn-next').classList.add('hidden');
+      G.bossRush = null;
+      setState('clear');
+      return;
+    }
+    $('clear-title').textContent =
+      `👑 ボス撃破！ 次は ${G.bossRush.idx + 2}/${G.bossRush.worlds.length}`;
+    $('clear-rank').textContent = rankRes.rank;
+    $('clear-rank').className = `rank-${rankRes.rank}`;
+    $('clear-stars').innerHTML = '';
+    $('clear-stats').innerHTML =
+      `⏱ ${fmtTime(G.time)}　合計 ${fmtTime(G.bossRush.time)}<br>🧢 残機 ${save.lives}`;
+    $('btn-next').classList.remove('hidden');
+    $('btn-next').textContent = '▶ つぎのボスへ';
+    setState('clear');
+    return;
+  }
+  $('btn-next').textContent = '▶ つぎのステージ';
+  $('clear-title').textContent = G.modeTA ? '⏱ タイムアタック完走！'
+    : G.secretClear ? '🔑 ひみつの出口クリア！'
     : level.isBoss ? '🎉 ボス撃破！ワールドクリア！' : '🎉 コースクリア！';
   if (level.isBoss) voice.play(44);
+  $('clear-rank').textContent = rankRes.rank;
+  $('clear-rank').className = `rank-${rankRes.rank}`;
   $('clear-stars').innerHTML = [1, 2, 3]
     .map(i => `<span class="${i <= stars ? '' : 'off'}">★</span>`).join('');
-  const rec = save.stages[`${level.world}-${level.stage}`];
+  const rec = save.stages[key];
   const lines = [
-    `⏱ タイム ${fmtTime(G.time)}（目標 ${fmtTime(level.parTime)}）`,
+    `ランク <b>${rankRes.rank}</b>（${rankRes.score}点）　⏱ ${fmtTime(G.time)}（目標 ${fmtTime(level.parTime)}）`,
     `🪙 コイン ${G.coins}/${level.coins.length}　💎 ${G.gems}/3` +
       (G.stampGot ? '　📮 スタンプ！' : '') + (G.parcelDelivered ? '　📦 配達済' : ''),
-    `💥 ダメージ ${G.damage}回`,
+    `💥 ダメージ ${G.damage}回　🔥 最大コンボ ${G.bestComboRun}`,
     `スコア <span id="tally-score">0</span>`,
-    `<small>タイムボーナス +${timeBonus} ／ コインボーナス +${coinBonus}</small>`,
+    `<small>タイムボーナス +${timeBonus} ／ コインボーナス +${coinBonus}` +
+      (raceBonus ? ` ／ ${RIVAL.name}に勝利 +${raceBonus}` : '') + '</small>',
   ];
+  if (taLine) lines.push(taLine);
+  if (G.raceResult === 'win') lines.push(`🏁 ${RIVAL.name}「${RIVAL.lines.lose[1] || RIVAL.lines.lose[0]}」`);
+  else if (G.raceResult === 'lose') lines.push(`🏁 ${RIVAL.name}に先を越された…`);
   if (rec?.bestTime) lines.push(`ベストタイム ${fmtTime(rec.bestTime)}`);
   $('clear-stats').innerHTML = lines.join('<br>');
-  // tally count-up
   let shown = 0;
   const tallyEl = $('tally-score');
   const step = Math.max(10, Math.ceil(total / 45));
@@ -2955,6 +3421,8 @@ function showEnding(total) {
 function updateHud() {
   $('score-count').textContent = G.score.toLocaleString();
   $('lives-count').textContent = Math.max(0, save.lives);
+  $('lives-line').firstChild.textContent =
+    G.activeChar === 'marumi' ? 'マルミ × ' : 'マルオ × ';
   $('coin-count').textContent = `🪙×${String(save.coinBank).padStart(2, '0')}`;
   $('gem-count').textContent = '💎 ' + [0, 1, 2].map(i => i < G.gems ? '●' : '○').join('');
   const rb = $('reserve-box');
@@ -2975,7 +3443,8 @@ function updateHud() {
 }
 function updateTimerHud() {
   const el = $('timer');
-  if (G.level?.mode === 'endless') el.textContent = `${Math.floor(P.x)}m`;
+  if (G.modeTA) el.textContent = `⏱ ${fmtTime(G.time)}`;
+  else if (G.level?.mode === 'endless') el.textContent = `${Math.floor(P.x)}m`;
   else {
     el.textContent = `⏱ ${Math.max(0, Math.ceil(G.timeLeft))}`;
     el.classList.toggle('hurry', G.timeLeft <= 60 && G.state === 'playing');
@@ -2992,7 +3461,7 @@ function updateTimerHud() {
 
 // ---------- screens / state machine ----------
 const SCREENS = ['title', 'select', 'pause', 'clear', 'settings', 'howto', 'credits',
-  'collection', 'intro', 'gameover', 'ending'];
+  'collection', 'intro', 'gameover', 'ending', 'editor'];
 function showScreen(name) {
   for (const s of SCREENS) $(`screen-${s}`).classList.toggle('hidden', s !== name);
 }
@@ -3007,6 +3476,7 @@ function setState(state) {
   else if (state === 'paused') showScreen('pause');
   else if (state === 'clear') showScreen('clear');
   else if (state === 'collection') { showScreen('collection'); buildCollection(); }
+  else if (state === 'editor') { showScreen('editor'); buildEditorUI(); }
   else if (state === 'intro') showScreen('intro');
   else if (state === 'gameover') showScreen('gameover');
   else if (state === 'ending') showScreen('ending');
@@ -3018,7 +3488,8 @@ function refreshTitleStats() {
   const cleared = Object.values(save.stages).filter(s => s.cleared).length;
   $('title-stats').textContent =
     `クリア ${cleared}/48　★ ${stars}/144　📮 ${Object.keys(save.stamps).length}/48　🪙 ${save.totalCoins}` +
-    (save.endlessBest ? `　♾ ${save.endlessBest}m` : '');
+    (save.endlessBest ? `　♾ ${save.endlessBest}m` : '') +
+    `　🏆 ${Object.keys(save.achievements || {}).length}/${ACHIEVEMENTS.length}`;
   $('btn-continue').textContent = save.unlocked > 1
     ? `つづきから ${Math.floor((save.unlocked - 1) / 8) + 1}-${(save.unlocked - 1) % 8 + 1}`
     : 'つづきから';
@@ -3090,7 +3561,8 @@ function buildMap() {
     b.style.left = `${MAP_NODES[s - 1][0]}%`;
     b.style.top = `${MAP_NODES[s - 1][1]}%`;
     b.innerHTML = locked ? '🔒'
-      : `${s === 8 ? '🏰' : s}<span class="stars">${'★'.repeat(rec?.stars || 0)}${rec?.stamp ? '📮' : ''}</span>`;
+      : `${s === 8 ? '🏰' : s}<span class="stars">${'★'.repeat(rec?.stars || 0)}${rec?.stamp ? '📮' : ''}</span>` +
+        (rec?.rank ? `<span class="rank">${rec.rank}</span>` : '');
     b.setAttribute('aria-label', `ステージ ${w.id}-${s}`);
     b.onclick = () => selectMapNode(w.id, s, locked);
     map.appendChild(b);
@@ -3125,8 +3597,17 @@ function updateMapPlate() {
   const w = G.mapWorld, s = G.mapStage;
   const arch = ARCHETYPES[(w - 1) * 8 + s - 1];
   const rec = save.stages[`${w}-${s}`];
+  const wx = WEATHERS[assignWeather(w, s, arch.kind)];
+  const taBest = save.taBest[`${w}-${s}`];
   $('map-plate').textContent =
-    `${w}-${s} ${arch.name}${rec?.cleared ? `　★${rec.stars}` : ''}${rec?.stamp ? '　📮' : ''}　▶ タップでスタート`;
+    `${w}-${s} ${arch.name} ${wx ? wx.icon : ''}${rec?.cleared ? `　★${rec.stars}` : ''}` +
+    `${rec?.rank ? ` ランク${rec.rank}` : ''}${rec?.stamp ? '　📮' : ''}` +
+    (G.mapTA ? (rec?.cleared
+      ? `　⏱ TA${taBest ? ` ベスト${fmtTime(taBest)}` : ''} ▶ スタート`
+      : '　⏱ TAはクリア後に解放')
+    : '　▶ タップでスタート');
+  $('btn-mode-normal').classList.toggle('sel', !G.mapTA);
+  $('btn-mode-ta').classList.toggle('sel', G.mapTA);
 }
 function selectMapNode(w, s, locked) {
   audio.unlock();
@@ -3139,7 +3620,11 @@ function selectMapNode(w, s, locked) {
     token.style.top = `${MAP_NODES[s - 1][1]}%`;
   }
   updateMapPlate();
-  setTimeout(() => startStage(w, s), G.listView ? 60 : 620);
+  if (G.mapTA && !save.stages[`${w}-${s}`]?.cleared) {
+    toast('⏱ タイムアタックはクリアしたステージで遊べるよ'); return;
+  }
+  setTimeout(() => startStage(w, s, G.mapTA ? { ta: true } : {}),
+    G.listView ? 60 : 620);
 }
 function travelToWorld(w) {
   // airship-style travel: token flies across, then map rebuilds
@@ -3163,7 +3648,9 @@ function travelToWorld(w) {
 // ---------- collection (stamps + scarf colours) ----------
 function buildCollection() {
   const stampCount = Object.keys(save.stamps).length;
-  let html = `<p><b>📮 かくしスタンプ ${stampCount}/48</b>（各ステージに1つ）</p>`;
+  const achCount = Object.keys(save.achievements || {}).length;
+  const partnerCount = Object.keys(save.partnerStars || {}).length;
+  let html = `<p><b>📮 かくしスタンプ ${stampCount}/48</b>　<b>★ マルミスター ${partnerCount}/96</b></p>`;
   html += '<div class="stamp-grid">';
   for (let w = 1; w <= 6; w++) for (let s = 1; s <= 8; s++)
     html += `<span class="${save.stamps[`${w}-${s}`] ? 'got' : ''}" title="${w}-${s}">${save.stamps[`${w}-${s}`] ? '📮' : '・'}</span>`;
@@ -3174,6 +3661,29 @@ function buildCollection() {
       data-scarf="${i}" ${unlocked ? '' : 'disabled'}
       style="background:#${c.hex.toString(16).padStart(6, '0')}">${unlocked ? c.name : `🔒 ${c.need}個`}</button>`;
   });
+  html += '</div><p><b>👕 衣装</b>（実績・ランク等で解禁）</p><div class="costume-row">';
+  COSTUMES.forEach((c, i) => {
+    let unlocked = false;
+    try { unlocked = !!c.unlock(save, save.stats); } catch {}
+    html += `<button class="costume-chip ${save.costume === i ? 'sel' : ''} ${unlocked ? '' : 'locked'}"
+      data-costume="${i}" ${unlocked ? '' : 'disabled'}
+      style="background:linear-gradient(135deg,#${c.suit.toString(16).padStart(6, '0')} 55%,#${c.cap.toString(16).padStart(6, '0')} 55%)">
+      ${unlocked ? c.name : `🔒 ${c.name}`}<br><small>${c.need}</small></button>`;
+  });
+  html += `</div><p><b>🏆 実績 ${achCount}/${ACHIEVEMENTS.length}</b></p><div class="ach-grid">`;
+  for (const a of ACHIEVEMENTS) {
+    const got = !!save.achievements?.[a.id];
+    html += `<div class="ach ${got ? 'got' : 'locked'}"><b>${got ? a.icon : '🔒'} ${a.name}</b><br>${a.desc}</div>`;
+  }
+  html += '</div><p><b>📖 図鑑</b></p><div class="zukan-grid">';
+  const zukan = [
+    ['🟣', 'あるき'], ['🐢', '甲羅'], ['🪽', 'はね甲羅'], ['🌱', '土管草'],
+    ['🦔', 'トゲ'], ['👻', 'ゆうれい'], ['💀', 'ほね'], ['🐟', 'さかな'],
+    ['☁️', '雲なげ'], ['👑', 'ボス'], ['🍒', 'ベリー'], ['🔥', 'ほのお'],
+    ['🧣', 'マント'], ['🌟', 'ひかり'], ['📦', '荷物'], ['🏁', '旗'],
+  ];
+  for (const [icon, name] of zukan)
+    html += `<div class="zukan"><span>${icon}</span>${name}</div>`;
   html += '</div>';
   $('collection-body').innerHTML = html;
   $('collection-body').querySelectorAll('[data-scarf]').forEach(b => {
@@ -3182,9 +3692,22 @@ function buildCollection() {
       applyScarfColor(); audio.ui(); buildCollection();
     };
   });
+  $('collection-body').querySelectorAll('[data-costume]').forEach(b => {
+    b.onclick = () => {
+      save.costume = Number(b.dataset.costume); persist();
+      audio.ui(); toast(`👕 ${COSTUMES[save.costume].name}に着替えた！`);
+      buildCollection();
+    };
+  });
 }
 function applyScarfColor() {
   const c = SCARF_COLORS[save.scarf] || SCARF_COLORS[0];
+  const costume = COSTUMES[save.costume];
+  if (costume && save.costume > 0 && costume.scarf) {
+    playerMesh.scarfM.color.set(costume.scarf);
+    playerMesh.scarfSegs.forEach(seg => seg.material.color.set(costume.scarf));
+    return;
+  }
   playerMesh.scarfM.color.set(c.hex);
   playerMesh.scarfSegs.forEach((seg, i) => {
     if (save.scarf === 5) seg.material.color.setHSL(i / 6, 0.85, 0.62);
@@ -3234,10 +3757,14 @@ const MOVIE_CARDS = [
   { t: 7.4, text: '盗まれた配達物を取り戻すため、マルオは旅立つ——' },
   { t: 11.2, text: '6つのワールド、48のステージ。旗のてっぺんを目指せ！' },
 ];
-function startMovie(after) {
+function startMovie(after, opts = {}) {
   ensureVillain();
   loadTitleBackdrop();
-  G.movie = { t: 0, after, card: -1 };
+  G.movie = { t: 0, after, card: -1, rival: !!opts.rival,
+    cards: opts.cards
+      ? opts.cards.map((text, i) => ({ t: i * 3.4, text }))
+      : MOVIE_CARDS,
+    dur: opts.cards ? opts.cards.length * 3.4 + 0.6 : 15.5 };
   setState('movie');
   showScreen(null);
   $('letterbox-top').classList.remove('hidden');
@@ -3247,6 +3774,7 @@ function startMovie(after) {
   audio.unlock(); audio.sting();
   playSceneMusic('title', null);
   villainMesh.visible = false;
+  rivalMesh.group.visible = !!opts.rival;
 }
 function endMovie() {
   if (!G.movie) return;
@@ -3257,6 +3785,7 @@ function endMovie() {
   $('movie-text').classList.add('hidden');
   $('movie-skip').classList.add('hidden');
   if (villainMesh) villainMesh.visible = false;
+  rivalMesh.group.visible = false;
   save.seenIntro = true; persist();
   after?.();
 }
@@ -3266,10 +3795,28 @@ function updateMovie(dt, tNow) {
   m.t += dt;
   const t = m.t;
   let card = -1;
-  MOVIE_CARDS.forEach((c, i) => { if (t >= c.t) card = i; });
+  m.cards.forEach((c, i) => { if (t >= c.t) card = i; });
   if (card !== m.card && card >= 0) {
     m.card = card;
-    $('movie-text').textContent = MOVIE_CARDS[card].text;
+    $('movie-text').textContent = m.cards[card].text;
+  }
+  if (m.rival) { // rival courier races alongside the hero
+    const groundY2 = G.level.platforms[0].y;
+    P.facing = 1; P.x = 2 + t * 2.6;
+    const plat2 = G.level.platforms.find(p => P.x > p.x && P.x < p.x + p.w);
+    P.y = plat2 ? plat2.y + Math.abs(Math.sin(t * 9)) * 0.14 : groundY2;
+    P.vx = 5; P.runPhase += dt * 11;
+    G.camX = P.x + 3.4; G.camY = P.y + 2.6;
+    animateSidekick(rivalMesh,
+      { x: P.x + 2.3 + Math.sin(t * 0.9) * 0.8, y: P.y, vx: 5, vy: 0,
+        facing: 1, grounded: true, runPhase: t * 11, blinkT: 2 },
+      Math.max(dt, 0.001), tNow);
+    rivalMesh.group.position.z = -0.5;
+    if (Math.random() < 0.35) burst(P.x - 0.3, P.y + 0.08, 1, 0xffffff, 0.8, 0.4);
+    playerMesh.group.position.set(P.x, P.y, 0);
+    G.bird.x = P.x - 1.6; G.bird.y = P.y + 2.4 + Math.sin(tNow * 3.4) * 0.3;
+    if (t > m.dur) endMovie();
+    return;
   }
   // camera pans across islands; hero walks, villain steals & flees
   G.camX = lerp(2, 26, clamp(t / 15, 0, 1));
@@ -3299,7 +3846,7 @@ function updateMovie(dt, tNow) {
   }
   playerMesh.group.position.set(P.x, P.y, 0);
   G.bird.x = P.x - 1.6; G.bird.y = P.y + 2.4 + Math.sin(tNow * 3.4) * 0.3;
-  if (t > 15.5) endMovie();
+  if (t > m.dur) endMovie();
 }
 
 // ---------- attract / demo mode ----------
@@ -3336,6 +3883,9 @@ function syncSettingsUI() {
   $('set-haptics').checked = settings.haptics;
   $('set-voice').checked = settings.voiceOn !== false;
   $('set-voicevol').value = (settings.voiceVol ?? 0.9) * 100;
+  $('set-weather').checked = settings.weatherFx !== false;
+  $('set-flash').checked = !!settings.reducedFlash;
+  $('set-camera').checked = settings.cameraFx !== false;
 }
 function wireSettings() {
   $('set-music').oninput = e => { settings.musicVol = e.target.value / 100; applySettings(); };
@@ -3351,6 +3901,10 @@ function wireSettings() {
   $('set-haptics').onchange = e => { settings.haptics = e.target.checked; applySettings(); haptic(30); };
   $('set-voice').onchange = e => { settings.voiceOn = e.target.checked; applySettings(); if (settings.voiceOn) voice.play(5); };
   $('set-voicevol').oninput = e => { settings.voiceVol = e.target.value / 100; applySettings(); };
+  $('set-weather').onchange = e => { settings.weatherFx = e.target.checked; applySettings();
+    toast(settings.weatherFx ? '🌦 天候エフェクトON（次のステージから）' : '🌦 天候エフェクトOFF'); };
+  $('set-flash').onchange = e => { settings.reducedFlash = e.target.checked; applySettings(); };
+  $('set-camera').onchange = e => { settings.cameraFx = e.target.checked; applySettings(); };
   $('btn-export').onclick = async () => {
     const text = exportSave(save);
     try { await navigator.clipboard.writeText(text); toast('セーブをクリップボードにコピーしたよ'); }
@@ -3434,6 +3988,7 @@ function syncControlVisuals() {
   $('btn-jump').classList.toggle('active', input.jump);
   $('btn-run').classList.toggle('active', input.run);
   $('btn-spin').classList.toggle('active', [...pointers.values()].some(v => v.action === 'spin'));
+  $('btn-switch').classList.toggle('active', G.activeChar === 'marumi');
 }
 const KEYMAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   ArrowDown: 'down', KeyS: 'down', ArrowUp: 'up', KeyW: 'up' };
@@ -3448,6 +4003,7 @@ addEventListener('keydown', e => {
   else if (['Space', 'KeyZ'].includes(e.code)) keyHeld.jump = true;
   else if (['KeyX', 'ShiftLeft', 'ShiftRight', 'KeyK'].includes(e.code)) keyHeld.run = true;
   else if (e.code === 'KeyC' || e.code === 'KeyL') input.spinQueued = true;
+  else if (e.code === 'KeyV' || e.code === 'Tab') { e.preventDefault(); switchCharacter(); }
   else if (e.code === 'KeyM') {
     settings.muted = !settings.muted; syncSettingsUI(); applySettings();
     toast(settings.muted ? '🔇 ミュート' : '🔊 音ON');
@@ -3478,6 +4034,7 @@ for (const padId of ['move-pad', 'action-pad']) {
   const press = (e, action) => {
     const prev = pointers.get(e.pointerId)?.action;
     if (action === 'spin' && prev !== 'spin') input.spinQueued = true;
+    if (action === 'switch' && prev !== 'switch') switchCharacter();
     if (action && prev !== action) haptic(8);
     pointers.set(e.pointerId, { action, last: performance.now() });
     recomputeInput();
@@ -3516,6 +4073,7 @@ addEventListener('contextmenu', e => { e.preventDefault(); clearAllInput(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
 addEventListener('pointerdown', e => {
   audio.unlock(); voice.preload();
+  if (G.state === 'intro') { G.introTimer = Math.min(G.introTimer, 0.05); return; }
   if (G.state === 'title' && !G._titleVoiced) {
     G._titleVoiced = true; voice.play(1);
     playSceneMusic('title', null);
@@ -3524,6 +4082,245 @@ addEventListener('pointerdown', e => {
   if (G.movie) { endMovie(); return; }
   if (G.attract && G.state === 'playing') stopAttract();
 });
+
+// ---------- v4 stage editor ----------
+const EDITOR_TOOLS = [
+  ['#', '🟩', '地面'], ['?', '❓', 'ブロック'], ['B', '🧱', 'レンガ'],
+  ['o', '🪙', 'コイン'], ['w', '🟣', '敵'], ['k', '🐢', '甲羅'],
+  ['^', '🔺', 'トゲ'], ['S', '🌀', 'バネ'], ['*', '💎', '宝石'],
+  ['P', '🚩', 'スタート'], ['G', '🏁', 'ゴール'], ['.', '🧽', '消す'],
+];
+function defaultEditorGrid() {
+  const grid = Array.from({ length: EDITOR_H }, () => '.'.repeat(EDITOR_W));
+  const put = (x, y, ch) => { // y from bottom
+    const row = EDITOR_H - 1 - y;
+    grid[row] = grid[row].substring(0, x) + ch + grid[row].substring(x + 1);
+  };
+  for (let x = 0; x < 14; x++) put(x, 0, '#');
+  for (let x = 17; x < 30; x++) put(x, 0, '#');
+  for (let x = 33; x < 46; x++) put(x, 1, '#');
+  for (let x = 49; x < 64; x++) put(x, 0, '#');
+  put(2, 1, 'P'); put(60, 1, 'G');
+  put(6, 4, '?'); put(8, 4, 'B'); put(10, 4, '?');
+  put(20, 2, 'o'); put(21, 3, 'o'); put(22, 2, 'o');
+  put(24, 1, 'w'); put(38, 2, 'k'); put(44, 3, '*'); put(47, 1, 'S');
+  return grid;
+}
+function ensureEditor() {
+  if (!G.editor)
+    G.editor = { name: 'わたしのステージ', world: 1,
+      grid: defaultEditorGrid(), tool: '#' };
+  return G.editor;
+}
+function drawEditor() {
+  const ed = ensureEditor();
+  const cv = $('editor-canvas'), ctx = cv.getContext('2d');
+  const cw = cv.width / EDITOR_W, ch = cv.height / EDITOR_H;
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, cv.height);
+  skyGrad.addColorStop(0, '#7ec8f7'); skyGrad.addColorStop(1, '#d8f3ff');
+  ctx.fillStyle = skyGrad; ctx.fillRect(0, 0, cv.width, cv.height);
+  const glyph = { '#': null, '?': '❓', 'B': '🧱', 'o': '🪙', 'w': '🟣',
+    'k': '🐢', '^': '🔺', 'S': '🌀', '*': '💎', 'P': '🚩', 'G': '🏁' };
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let r = 0; r < EDITOR_H; r++) for (let c = 0; c < EDITOR_W; c++) {
+    const tile = ed.grid[r][c];
+    if (tile === '#') {
+      ctx.fillStyle = '#58c96b'; ctx.fillRect(c * cw, r * ch, cw, ch * 0.4);
+      ctx.fillStyle = '#9a6a44'; ctx.fillRect(c * cw, r * ch + ch * 0.4, cw, ch * 0.6);
+    } else if (glyph[tile]) {
+      ctx.font = `${Math.floor(ch * 0.92)}px sans-serif`;
+      ctx.fillText(glyph[tile], c * cw + cw / 2, r * ch + ch / 2);
+    }
+  }
+  ctx.strokeStyle = 'rgba(46,36,64,.14)'; ctx.lineWidth = 1;
+  for (let c = 0; c <= EDITOR_W; c += 4) {
+    ctx.beginPath(); ctx.moveTo(c * cw, 0); ctx.lineTo(c * cw, cv.height); ctx.stroke();
+  }
+  for (let r = 0; r <= EDITOR_H; r += 2) {
+    ctx.beginPath(); ctx.moveTo(0, r * ch); ctx.lineTo(cv.width, r * ch); ctx.stroke();
+  }
+}
+function buildEditorUI() {
+  const ed = ensureEditor();
+  $('editor-name').value = ed.name;
+  $('editor-world').value = String(ed.world);
+  const pal = $('editor-palette');
+  pal.innerHTML = '';
+  for (const [tile, icon, label] of EDITOR_TOOLS) {
+    const b = document.createElement('button');
+    b.innerHTML = `${icon}<small>${label}</small>`;
+    b.className = ed.tool === tile ? 'sel' : '';
+    b.onclick = () => { ed.tool = tile; audio.ui(); buildEditorUI(); };
+    pal.appendChild(b);
+  }
+  drawEditor();
+  const slots = $('editor-slots');
+  slots.innerHTML = save.editorSlots.length ? '<p><b>💾 保存スロット</b></p>' : '';
+  save.editorSlots.forEach((slot, i) => {
+    const row = document.createElement('div'); row.className = 'slot-row';
+    const name = document.createElement('span');
+    try { name.textContent = `🛠 ${decodeEditor(slot).name}`; }
+    catch { name.textContent = '🛠 （壊れたデータ）'; }
+    const load = document.createElement('button'); load.textContent = '読込';
+    load.onclick = () => {
+      try {
+        const d = decodeEditor(slot);
+        G.editor = { name: d.name, world: d.world, grid: d.grid, tool: '#' };
+        audio.ui(); buildEditorUI(); toast('読み込んだよ');
+      } catch { toast('読み込めなかった'); }
+    };
+    const del = document.createElement('button'); del.textContent = '削除';
+    del.onclick = () => {
+      save.editorSlots.splice(i, 1); persist(); buildEditorUI();
+    };
+    row.append(name, load, del); slots.appendChild(row);
+  });
+}
+function editorLevel(ed) {
+  const platforms = [], coins = [], gems = [], enemies = [], blocks = [],
+    springs = [], spikes = [];
+  let start = { x: 1, y: 1 }, goal = null;
+  const cellY = r => (EDITOR_H - 1 - r); // grid row -> world y (tile top = y)
+  for (let r = 0; r < EDITOR_H; r++) {
+    let runStart = -1;
+    for (let c = 0; c <= EDITOR_W; c++) {
+      const tile = c < EDITOR_W ? ed.grid[r][c] : '.';
+      if (tile === '#' && runStart < 0) runStart = c;
+      if (tile !== '#' && runStart >= 0) {
+        platforms.push({ x: runStart, y: cellY(r) + 1, w: c - runStart,
+          h: 0.95, type: 'normal', ox: 0, oy: 0 });
+        runStart = -1;
+      }
+      if (c >= EDITOR_W) continue;
+      const x = c + 0.5, y = cellY(r);
+      if (tile === '?') blocks.push({ x, y: y + 0.5, type: 'gift', variant: 0, used: false, broken: false, bumpT: 0 });
+      else if (tile === 'B') blocks.push({ x, y: y + 0.5, type: 'brick', used: false, broken: false, bumpT: 0 });
+      else if (tile === 'o') coins.push({ x, y: y + 0.6, taken: false });
+      else if (tile === '*') gems.push({ x, y: y + 0.7, taken: false });
+      else if (tile === 'w' || tile === 'k') enemies.push({
+        type: tile === 'w' ? 'walker' : 'shellback', x, y, baseY: y,
+        minX: x - 2.4, maxX: x + 2.4, dir: -1, phase: c, hp: 1, alive: true,
+        vx: 0, vy: 0, state: 'walk', t: 0, speed: 1.15 });
+      else if (tile === '^') spikes.push({ x: c, y, w: 1 });
+      else if (tile === 'S') springs.push({ x, y });
+      else if (tile === 'P') start = { x, y };
+      else if (tile === 'G') goal = { x, y, poleH: 6.5 };
+    }
+  }
+  while (gems.length < 3) gems.push({ x: -99, y: -99, taken: true });
+  const W = WORLDS[ed.world - 1] || WORLDS[0];
+  return {
+    world: ed.world, stage: 1, mode: 'editor', seed: 42,
+    name: ed.name || 'わたしのステージ',
+    archetype: { kind: 'plains', name: ed.name || '自作ステージ' },
+    kind: 'plains', theme: W, gravityScale: W.gravityScale, isBoss: false,
+    autoscroll: false, platforms, coins, gems: gems.slice(0, 3), enemies,
+    blocks, springs, spikes, checkpoints: [], windZones: [],
+    prompts: [{ x: start.x + 1, text: '🛠 テストプレイ中（ミスしても残機は減らない）' }],
+    pipes: [], doors: [], vines: [], waterZones: [], lavaZones: [],
+    firebars: [], cannons: [], rings: [], pBlocks: [], items: [],
+    parcel: null, mailbox: null, stamp: null, key: null, keyhole: null,
+    bonus: null, start, goal, boss: null, length: EDITOR_W,
+    parTime: 45, timeLimit: 300, killY: -8,
+  };
+}
+function startEditorTest() {
+  const ed = ensureEditor();
+  ed.name = $('editor-name').value.trim() || 'わたしのステージ';
+  ed.world = Number($('editor-world').value) || 1;
+  const problems = validateEditor(ed.grid);
+  if (problems.length) { toast(`⚠ ${problems[0]}`, 3200); return; }
+  save.stats.editorMade++; persist(); checkAchievements();
+  startLevel(editorLevel(ed));
+  toast('🛠 テストプレイ！');
+}
+async function shareEditor() {
+  const ed = ensureEditor();
+  ed.name = $('editor-name').value.trim() || 'わたしのステージ';
+  ed.world = Number($('editor-world').value) || 1;
+  const problems = validateEditor(ed.grid);
+  if (problems.length) { toast(`⚠ ${problems[0]}`, 3200); return; }
+  const url = `${location.origin}${location.pathname}#edit=${encodeEditor(ed)}`;
+  save.stats.editorShared++; persist(); checkAchievements();
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('🔗 共有URLをコピーしたよ！', 3400);
+  } catch { prompt('共有URL（コピーして送ってね）', url); }
+}
+function wireEditor() {
+  const cv = $('editor-canvas');
+  let painting = false;
+  const paint = e => {
+    const ed = ensureEditor();
+    const r = cv.getBoundingClientRect();
+    const c = Math.floor((e.clientX - r.left) / r.width * EDITOR_W);
+    const row = Math.floor((e.clientY - r.top) / r.height * EDITOR_H);
+    if (c < 0 || c >= EDITOR_W || row < 0 || row >= EDITOR_H) return;
+    if (ed.tool === 'P' || ed.tool === 'G') { // unique tiles
+      ed.grid = ed.grid.map(line => line.split(ed.tool).join('.'));
+    }
+    const line = ed.grid[row];
+    ed.grid[row] = line.substring(0, c) + ed.tool + line.substring(c + 1);
+    drawEditor();
+  };
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault(); painting = true;
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+    paint(e);
+  });
+  cv.addEventListener('pointermove', e => { if (painting) paint(e); });
+  const stop = () => { painting = false; };
+  cv.addEventListener('pointerup', stop);
+  cv.addEventListener('pointercancel', stop);
+  cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  cv.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  $('editor-name').oninput = e => { ensureEditor().name = e.target.value; };
+  $('editor-world').onchange = e => { ensureEditor().world = Number(e.target.value); };
+  $('btn-editor-test').onclick = () => { audio.unlock(); audio.ui(); startEditorTest(); };
+  $('btn-editor-share').onclick = () => { audio.unlock(); audio.ui(); shareEditor(); };
+  $('btn-editor-save').onclick = () => {
+    const ed = ensureEditor();
+    ed.name = $('editor-name').value.trim() || 'わたしのステージ';
+    ed.world = Number($('editor-world').value) || 1;
+    save.editorSlots.unshift(encodeEditor(ed));
+    save.editorSlots = save.editorSlots.slice(0, 6);
+    save.stats.editorMade++; persist(); checkAchievements();
+    audio.ui(); toast('💾 スロットに保存したよ'); buildEditorUI();
+  };
+  $('btn-editor-clear').onclick = () => {
+    if (!confirm('まっさらにしますか？')) return;
+    ensureEditor().grid = defaultEditorGrid(); drawEditor();
+  };
+}
+
+// ---------- v4 boss rush + photo ----------
+function startBossRush() {
+  const worlds = [1, 2, 3, 4, 5, 6]
+    .filter(w => save.stages[`${w}-8`]?.cleared);
+  if (!worlds.length) {
+    toast('👑 ボスを1体倒すとボスラッシュが開くよ', 3200); return;
+  }
+  G.bossRush = { worlds, idx: 0, time: 0 };
+  toast(`👑 ボスラッシュ開始！ 全${worlds.length}体`, 3000);
+  startStage(worlds[0], 8);
+}
+function takePhoto() {
+  // hide UI, render one clean frame, download PNG
+  const hud = $('hud'), ctl = $('controls'), pause = $('screen-pause');
+  hud.classList.add('hidden'); ctl.classList.add('hidden');
+  pause.classList.add('hidden');
+  syncVisuals(0, performance.now() / 1000);
+  renderer.render(scene, camera);
+  const url = canvas.toDataURL('image/png');
+  hud.classList.remove('hidden');
+  save.stats.photos++; persist(); checkAchievements();
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `hyper-maruo-${Date.now()}.png`;
+  a.click();
+  toast('📸 写真を保存したよ！');
+  setState('paused');
+}
 
 // ---------- buttons ----------
 function goMap(world, stage) {
@@ -3550,6 +4347,12 @@ function wireButtons() {
   click('btn-endless', startEndless);
   click('btn-daily', startDaily);
   click('btn-collection', () => setState('collection'));
+  click('btn-bossrush', startBossRush);
+  click('btn-editor', () => setState('editor'));
+  click('btn-mode-normal', () => { G.mapTA = false; buildMap(); });
+  click('btn-mode-ta', () => { G.mapTA = true; buildMap();
+    toast('⏱ タイムアタック：クリア済みステージでゴーストと競争'); });
+  click('btn-photo', takePhoto);
   click('btn-settings', () => { G.settingsFrom = 'title'; syncSettingsUI(); showScreen('settings'); });
   click('btn-credits', () => { renderCredits(); showScreen('credits'); });
   click('btn-howto', () => showScreen('howto'));
@@ -3560,9 +4363,35 @@ function wireButtons() {
     : G.level.mode === 'daily' ? dailyLevel()
     : generateLevel({ world: G.level.world, stage: 5, mode: 'endless', seed: G.level.seed })));
   click('btn-pause-settings', () => { G.settingsFrom = 'paused'; syncSettingsUI(); showScreen('settings'); });
-  click('btn-quit', () => { audio.stopMusic(); bgm.stop(); loadTitleBackdrop(); goMap(G.level.world, G.level.stage); });
-  click('btn-next', () => { const n = nextStage(G.level); if (n) startStage(n[0], n[1]); });
-  click('btn-retry', () => $('btn-restart').click());
+  click('btn-quit', () => {
+    audio.stopMusic(); bgm.stop(); G.bossRush = null;
+    if (G.level.mode === 'editor') { loadTitleBackdrop(); setState('editor'); return; }
+    loadTitleBackdrop(); goMap(G.level.world, G.level.stage);
+  });
+  click('btn-next', () => {
+    if (G.bossRush) {
+      G.bossRush.idx++;
+      const w = G.bossRush.worlds[G.bossRush.idx];
+      if (w) { startStage(w, 8); return; }
+      G.bossRush = null;
+    }
+    const n = nextStage(G.level);
+    if (!n) return;
+    // rival cutscene between worlds (once per world)
+    if (G.level.isBoss && G.level.world < 6 && !G.modeTA &&
+        !save.seenRival[G.level.world] && RIVAL_CUTSCENES[G.level.world]) {
+      save.seenRival[G.level.world] = true; persist();
+      startMovie(() => startStage(n[0], n[1]),
+        { rival: true, cards: RIVAL_CUTSCENES[G.level.world] });
+      return;
+    }
+    startStage(n[0], n[1], G.modeTA ? { ta: true } : {});
+  });
+  click('btn-retry', () => {
+    if (G.level.mode === 'editor') { startEditorTest(); return; }
+    if (G.modeTA) { startStage(G.level.world, G.level.stage, { ta: true }); return; }
+    $('btn-restart').click();
+  });
   click('btn-clear-select', () => {
     audio.stopMusic(); bgm.stop(); loadTitleBackdrop();
     const n = nextStage(G.level);
@@ -3580,6 +4409,9 @@ function wireButtons() {
   document.querySelectorAll('[data-back]').forEach(b => b.onclick = () => {
     audio.ui();
     if (G.state === 'paused') showScreen('pause');
+    else if (G.state === 'editor') {
+      loadTitleBackdrop(); setState('title'); playSceneMusic('title', null);
+    }
     else if (G.state === 'select' || G.state === 'collection') {
       loadTitleBackdrop(); setState('title'); playSceneMusic('title', null);
     } else { loadTitleBackdrop(); setState('title'); playSceneMusic('title', null); }
@@ -3601,6 +4433,99 @@ function renderCredits() {
 }
 
 // ---------- render sync ----------
+// Procedural character animation shared by companion / rival.
+function animateSidekick(mesh, q, dt, tNow) {
+  mesh.group.position.set(q.x, q.y, -0.55);
+  const sr = clamp(Math.abs(q.vx || 0) / TUNING.runSpeed, 0, 1);
+  mesh.group.scale.setScalar(1.16 * mesh.baseScale);
+  mesh.body.scale.set(1, 1, 1);
+  mesh.body.rotation.y = lerp(mesh.body.rotation.y,
+    q.facing > 0 ? -0.4 : Math.PI + 0.4, dt * 12);
+  const bob = q.grounded ? Math.abs(Math.sin(q.runPhase)) * 0.09 * sr : 0;
+  mesh.body.position.y = bob + (q.bubble ? Math.sin(tNow * 3) * 0.12 : 0);
+  mesh.body.rotation.z = q.bubble ? Math.sin(tNow * 2.4) * 0.14
+    : q.grounded ? -q.facing * sr * 0.14
+    : clamp(-(q.vy || 0) * 0.014, -0.26, 0.3) * -q.facing;
+  mesh.feet.forEach((foot, i) => {
+    const ph = q.runPhase + i * Math.PI;
+    foot.position.x = q.grounded ? Math.sin(ph) * 0.3 * sr + 0.07 : (i ? 0.18 : -0.06);
+    foot.position.y = 0.09 + (q.grounded ? Math.max(0, Math.cos(ph)) * 0.17 * sr : 0.06);
+    foot.rotation.z = q.grounded ? Math.cos(ph) * 0.35 * sr : (i ? -0.25 : 0.3);
+  });
+  mesh.legs?.forEach((leg, i) => {
+    leg.rotation.z = q.grounded
+      ? Math.sin(q.runPhase + i * Math.PI) * 0.55 * sr : (i ? -0.4 : 0.45);
+  });
+  mesh.arms.forEach((arm, i) => {
+    arm.rotation.z = q.bubble ? -2.6 + Math.sin(tNow * 6 + i) * 0.3
+      : q.grounded ? Math.sin(q.runPhase + i * Math.PI) * 0.8 * sr
+      : (q.vy > 0 ? -2.5 : -0.8) * (i ? 1 : 0.8);
+  });
+  mesh.scarfSegs.forEach((seg, i) => {
+    seg.position.y = lerp(seg.position.y,
+      0.92 + Math.sin(tNow * 7 - i * 0.9) * 0.055 * (1 + sr), dt * (10 - i));
+    seg.position.x = -0.24 - i * (0.16 + sr * 0.07);
+    seg.rotation.z = Math.sin(tNow * 7 - i) * 0.18;
+  });
+  q.blinkT = (q.blinkT ?? 2) - dt;
+  if (q.blinkT < -0.12) q.blinkT = 1.8 + Math.random() * 2.4;
+  mesh.eyes.forEach(eye => eye.scale.y = q.blinkT < 0 ? 0.12 : 1);
+  mesh.bubble.visible = !!q.bubble;
+  if (mesh.bubbleGlow) mesh.bubbleGlow.visible = !!q.bubble;
+  mesh.cape.visible = false;
+}
+function syncWeatherFx(dt, tNow) {
+  const fx = G.weatherFx, Wx = G.weather;
+  if (G.lightShafts) {
+    G.lightShafts.position.set(G.camX, G.camY, 0);
+    G.lightShafts.children.forEach((shaft, i) => {
+      shaft.material.opacity = (Wx?.key === 'sunset' ? 0.07 : 0.045) *
+        (0.75 + Math.sin(tNow * 0.6 + i * 1.7) * 0.25);
+    });
+  }
+  // lightning (storm): brief flash, respects reduced-flash / reduced-motion
+  if (Wx?.key === 'storm' && settings.weatherFx !== false &&
+      !settings.reducedFlash && !settings.reducedMotion && G.state === 'playing') {
+    G.lightningT -= dt;
+    if (G.lightningT <= 0) {
+      G.lightningT = 3.5 + Math.random() * 5;
+      const f = $('weather-flash');
+      f.classList.remove('flash'); void f.offsetWidth; f.classList.add('flash');
+      sun.intensity = (Wx.sunI || 1.4) + 2.2;
+      setTimeout(() => { if (G.weather) sun.intensity = G.weather.sunI; }, 160);
+      audio.thunder?.();
+    }
+  }
+  if (!fx || !Wx) return;
+  const pos = fx.geometry.attributes.position;
+  const wind = Wx.wind || 0;
+  fx.userData.seeds.forEach((sd, i) => {
+    if (Wx.particle === 'rain') {
+      const fall = (tNow * 15 * sd.sp) % 26;
+      const x = G.camX + sd.x + wind * fall * 0.12;
+      const y = G.camY + 13 - fall;
+      pos.setXYZ(i * 2, x, y, sd.z);
+      pos.setXYZ(i * 2 + 1, x - wind * 0.06, y - 0.55, sd.z);
+      if (Math.random() < 0.004) // splash where rain lands near hero
+        burst(G.camX + (Math.random() - 0.5) * 12, P.y + 0.05, 2, 0xbfe8ff, 0.9, 0.9, -6);
+    } else if (Wx.particle === 'snow') {
+      const fall = (tNow * sd.sp * 1.15) % 26;
+      pos.setXYZ(i,
+        G.camX + sd.x + Math.sin(tNow * 0.9 + sd.ph) * 0.9 + wind * fall * 0.1,
+        G.camY + 13 - fall, sd.z);
+    } else if (Wx.particle === 'petals') {
+      const fall = (tNow * sd.sp * 0.85) % 26;
+      pos.setXYZ(i,
+        G.camX + sd.x + Math.sin(tNow * 1.6 + sd.ph) * 1.5 + fall * 0.35,
+        G.camY + 13 - fall, sd.z);
+    } else { // fireflies / motes / embers drift
+      pos.setXYZ(i,
+        G.camX + sd.x + Math.sin(tNow * 0.55 * sd.sp + sd.ph) * 1.6,
+        G.camY + sd.y * 0.55 + Math.sin(tNow * 1.3 + sd.ph) * 0.9, sd.z);
+    }
+  });
+  pos.needsUpdate = true;
+}
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(),
   _e = new THREE.Euler(), _v3 = new THREE.Vector3(), _s3 = new THREE.Vector3();
 const wrapX = (x, camX, par, span = 190) => {
@@ -3682,9 +4607,16 @@ function syncVisuals(dt, tNow) {
     else if (en.type === 'ghost' && en.frozen)
       mesh.rotation.z = Math.sin(tNow * 26) * 0.05;
     else mesh.rotation.z = 0;
-    const bob = en.type === 'walker' || en.type === 'spiky'
-      ? Math.abs(Math.sin(tNow * 9 + en.phase)) * 0.07 : 0;
+    const bob = en.type === 'walker' || en.type === 'spiky' ||
+        en.type === 'shellback' || en.type === 'thrower' || en.type === 'skeleton'
+      ? Math.abs(Math.sin(tNow * 9 + en.phase)) * 0.07
+      : en.type === 'ghost' ? Math.sin(tNow * 2.6 + en.phase) * 0.16
+      : en.type === 'flyer' || en.type === 'winged' || en.type === 'cloud'
+      ? Math.sin(tNow * 5 + en.phase) * 0.1 : 0;
     mesh.position.y += bob;
+    if (en.type === 'walker' || en.type === 'spiky' || en.type === 'skeleton')
+      mesh.rotation.z = Math.sin(tNow * 9 + en.phase) * 0.09;
+    if (en.type === 'ghost') mesh.rotation.z = Math.sin(tNow * 2.2 + en.phase) * 0.13;
     const baseS = en.type === 'boss' ? 2.15 : 1;
     if (en.type === 'hopper') {
       const sq = en.y <= en.baseY + 0.02 ? 0.82 : 1.12;
@@ -3703,6 +4635,15 @@ function syncVisuals(dt, tNow) {
     } else mesh.scale.setScalar(baseS);
     if (en.type === 'boss' && en.invulnT > 0)
       mesh.visible = Math.floor(tNow * 14) % 2 === 0;
+    if (en.type === 'plant') { // chomp
+      const chomp = 1 + Math.max(0, Math.sin(tNow * 6 + en.phase)) * 0.16;
+      mesh.scale.x *= chomp; mesh.scale.z *= chomp;
+    }
+    if (en.type === 'boss' && (en.state === 'chargeTele' || en.state === 'spit')) {
+      const tele = 1 + Math.sin(tNow * 26) * 0.05; // telegraph shake/pulse
+      mesh.scale.x *= tele; mesh.scale.y /= tele;
+      mesh.position.x += (Math.random() - 0.5) * 0.06;
+    }
     for (const wing of mesh.userData.wings || [])
       wing.rotation.x = Math.sin(tNow * 22 + en.phase) * 0.65;
   }
@@ -3843,16 +4784,76 @@ function syncVisuals(dt, tNow) {
   for (const wing of birdMesh.userData.wings || [])
     wing.rotation.x = Math.sin(tNow * 20) * 0.75;
 
+  // v4: weather, partner stars, companion, rival, ghost
+  syncWeatherFx(dt, tNow);
+  for (const { star, mesh, inner } of G.partnerStarMeshes) {
+    mesh.visible = !star.taken && nearCam(star.x);
+    mesh.position.y = star.y + Math.sin(tNow * 2.6 + star.x) * 0.15;
+    if (inner) inner.rotation.y = tNow * 3;
+  }
+  const inPlay = ['playing', 'paused', 'clear', 'intro'].includes(G.state);
+  companionMesh.group.visible = inPlay || G.state === 'title';
+  if (companionMesh.group.visible) {
+    const q = G.state === 'title'
+      ? { x: P.x - 1.7, y: P.y, vx: P.vx, vy: 0, facing: P.facing,
+          grounded: true, runPhase: P.runPhase, blinkT: G.partner.blinkT }
+      : G.partner;
+    // partner identity flips with active character
+    const partnerIsMaruo = G.activeChar === 'marumi' && G.state !== 'title';
+    const cst = COSTUMES[save.costume] || COSTUMES[0];
+    companionMesh.suit.color.set(partnerIsMaruo ? cst.suit : 0x2ec4b6);
+    companionMesh.capM.color.set(partnerIsMaruo ? cst.cap : 0xff8fa3);
+    animateSidekick(companionMesh, q, Math.max(dt, 0.001), tNow);
+    companionMesh.shadow.visible = false;
+  }
+  if (G.rival) rivalMesh.group.visible =
+    Math.abs(G.rival.x - G.camX) < 15 && inPlay;
+  if (G.rival && rivalMesh.group.visible) {
+    animateSidekick(rivalMesh,
+      { x: G.rival.x, y: G.rival.y, vx: G.rival.mode === 'race' ? G.rival.speed : 0,
+        vy: 0, facing: G.rival.mode === 'race' ? 1 : -1, grounded: true,
+        runPhase: G.rival.runPhase || 0, blinkT: 2 }, Math.max(dt, 0.001), tNow);
+    rivalMesh.group.position.z = -0.4;
+    rivalMesh.shadow.visible = false;
+    if (G.rival.mode === 'race' && Math.random() < 0.3)
+      burst(G.rival.x - 0.4, G.rival.y + 0.08, 1, 0xffffff, 0.7, 0.4, -2);
+  }
+  if (G.modeTA && G.taGhost.length && G.state === 'playing') {
+    const gh = G.taGhost;
+    let lo = 0, hi = gh.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1;
+      if (gh[mid][0] < G.time) lo = mid + 1; else hi = mid; }
+    const cur = gh[Math.min(lo, gh.length - 1)];
+    const prev = gh[Math.max(0, lo - 1)];
+    const span = Math.max(0.001, cur[0] - prev[0]);
+    const f = clamp((G.time - prev[0]) / span, 0, 1);
+    ghostMesh.visible = G.time <= gh[gh.length - 1][0] + 0.5;
+    ghostMesh.position.set(lerp(prev[1], cur[1], f), lerp(prev[2], cur[2], f), -0.3);
+    ghostMesh.rotation.y = (cur[3] > 0 ? -0.4 : Math.PI + 0.4);
+    ghostMesh.position.y += Math.abs(Math.sin(tNow * 9)) * 0.05;
+  } else ghostMesh.visible = false;
+
   // --- player animation: squash & stretch (feet-anchored), run cycle,
   //     air tilt, scarf spring, blink, invuln flicker ---
   const pm = playerMesh;
   pm.group.position.set(P.x, P.y, 0);
   const tierScale = P.tier >= TIER.BIG ? 1.42 : 1.16;
   const growPulse = P.growAnimT > 0 ? Math.sin(P.growAnimT * 22) * 0.16 : 0;
-  pm.group.scale.setScalar(tierScale + growPulse);
+  pm.group.scale.setScalar((tierScale + growPulse) * (G.activeChar === 'marumi' ? 0.92 : 1));
   pm.cape.visible = P.tier === TIER.CAPE;
-  pm.suit.color.set(P.tier === TIER.FIRE ? 0xffffff : 0xff7a59);
-  pm.capM.color.set(P.tier === TIER.FIRE ? 0xe94f4f : 0x2e9cca);
+  const costume = COSTUMES[save.costume] || COSTUMES[0];
+  const activeMesh = G.activeChar === 'marumi' ? companionMesh : playerMesh;
+  const idleMesh = G.activeChar === 'marumi' ? playerMesh : companionMesh;
+  // controlled character uses playerMesh visuals at P; swap colours so the
+  // active sibling looks right (マルミ teal/pink, マルオ costume colours)
+  if (G.activeChar === 'marumi') {
+    pm.suit.color.set(P.tier === TIER.FIRE ? 0xffffff : 0x2ec4b6);
+    pm.capM.color.set(P.tier === TIER.FIRE ? 0xe94f4f : 0xff8fa3);
+  } else {
+    pm.suit.color.set(P.tier === TIER.FIRE ? 0xffffff : costume.suit);
+    pm.capM.color.set(P.tier === TIER.FIRE ? 0xe94f4f : costume.cap);
+  }
+  void activeMesh; void idleMesh;
   if (P.starT > 0) pm.suit.color.setHSL((tNow * 2.4) % 1, 0.85, 0.62);
   P.squash = lerp(P.squash, 0, dt * 13);
   const stretch = clamp(P.vy * 0.008, -0.16, 0.2) * (P.grounded ? 0 : 1);
@@ -3864,13 +4865,20 @@ function syncVisuals(dt, tNow) {
   if (P.grounded && speedRatio > 0.08) P.runPhase += dt * (6 + speedRatio * 9);
   const bob = P.grounded ? Math.abs(Math.sin(P.runPhase)) * 0.09 * speedRatio : 0;
   pm.body.position.y = bob;
+  G.victoryT = Math.max(0, G.victoryT - dt);
   pm.body.rotation.z = P.spinning ? tNow * 16
     : P.poundState > 0 ? Math.PI
-    : P.skidding ? P.facing * 0.34
+    : P.swimming ? -P.facing * 0.85 + Math.sin(tNow * 6) * 0.12
+    : P.climbing ? Math.sin(tNow * 8) * 0.1
+    : P.wallDir && !P.grounded ? P.wallDir * 0.32
+    : P.skidding ? P.facing * 0.38
     : P.gliding ? -P.facing * 0.5
+    : G.victoryT > 0 ? Math.sin(tNow * 10) * 0.12
     : P.grounded
-    ? -P.facing * speedRatio * 0.13
+    ? -P.facing * speedRatio * 0.16
     : clamp(-P.vy * 0.012, -0.24, 0.3) * P.facing * -1;
+  if (G.victoryT > 0 && P.grounded)
+    pm.body.position.y += Math.abs(Math.sin(tNow * 9)) * 0.16;
   pm.feet.forEach((foot, i) => {
     const ph = P.runPhase + i * Math.PI;
     foot.position.x = P.grounded ? Math.sin(ph) * 0.3 * speedRatio + 0.07 : (i ? 0.18 : -0.06);
@@ -3879,12 +4887,39 @@ function syncVisuals(dt, tNow) {
   });
   pm.arms.forEach((arm, i) => {
     arm.rotation.z = P.carry ? -2.9
+      : G.victoryT > 0 ? -2.9 + Math.sin(tNow * 12 + i * 2) * 0.35
+      : P.swimming ? Math.sin(tNow * 7 + i * Math.PI) * 2.4 - 0.6
+      : P.climbing ? Math.sin(tNow * 9 + i * Math.PI) * 1.1 - 2.2
+      : P.wallDir && !P.grounded ? (i ? -2.4 : 0.6)
       : P.gliding ? (i ? -1.5 : 1.5)
       : P.grounded
-      ? Math.sin(P.runPhase + i * Math.PI) * 0.75 * speedRatio
+      ? Math.sin(P.runPhase + i * Math.PI) * 0.85 * speedRatio
       : (P.vy > 0 ? -2.5 : -0.75) * (i ? 1 : 0.8);
     arm.rotation.x = (i ? 1 : -1) * (P.grounded ? 0.12 : 0.4);
   });
+  pm.legs?.forEach((leg, i) => {
+    leg.rotation.z = P.swimming ? Math.sin(tNow * 10 + i * Math.PI) * 0.6
+      : P.climbing ? Math.sin(tNow * 9 + i * Math.PI) * 0.5
+      : P.crouch ? 0.7
+      : P.grounded ? Math.sin(P.runPhase + i * Math.PI) * 0.6 * speedRatio
+      : (i ? -0.45 : 0.5);
+    leg.position.x = P.crouch ? -0.08 : Math.sin(P.runPhase + i * Math.PI) * 0.14 * speedRatio;
+  });
+  // face: brows + mouth + head tilt by state
+  const determined = speedRatio > 0.72 && P.grounded;
+  pm.brows?.forEach((brow, i) => {
+    const sd = i ? 1 : -1;
+    brow.rotation.x = sd * (G.hurtFaceT > 0 ? -0.5 : determined ? 0.62 : 0.15);
+    brow.position.y = G.victoryT > 0 ? 1.34 : 1.3;
+  });
+  if (pm.mouth) {
+    const ms = G.hurtFaceT > 0 ? 0.55 : G.victoryT > 0 ? 1.5
+      : determined ? 0.8 : 1;
+    pm.mouth.scale.set(ms, ms, ms);
+    pm.mouth.rotation.z = G.hurtFaceT > 0 ? 0.5 : Math.PI;
+  }
+  if (pm.head) pm.head.rotation.z = P.crouch ? 0.18
+    : determined ? -0.1 : Math.sin(tNow * 2.2) * 0.03;
   pm.scarfSegs.forEach((seg, i) => {
     const targetY = 0.92 + Math.sin(tNow * 7 - i * 0.9) * 0.055 * (1 + speedRatio)
       + clamp(P.vy * -0.012, -0.14, 0.2) * (i + 1) * 0.55;
@@ -3894,7 +4929,8 @@ function syncVisuals(dt, tNow) {
   });
   P.blinkT -= dt;
   if (P.blinkT < -0.12) P.blinkT = 1.8 + Math.random() * 2.4;
-  pm.eyes.forEach(eye => eye.scale.y = P.blinkT < 0 ? 0.12 : 1);
+  pm.eyes.forEach(eye => eye.scale.y = P.blinkT < 0 ? 0.12
+    : G.hurtFaceT > 0 ? 0.3 : G.victoryT > 0 ? 0.45 : 1);
   pm.bubble.visible = P.shield;
   if (pm.bubbleGlow) pm.bubbleGlow.visible = P.shield;
   if (P.shield) pm.bubble.scale.setScalar(1 + Math.sin(tNow * 4) * 0.05);
@@ -3925,6 +4961,9 @@ function syncVisuals(dt, tNow) {
     P.runPhase += dt * 3;
     G.bird.x = P.x + 1.7; G.bird.y = P.y + 2.3 + Math.sin(tNow * 3.2) * 0.3;
     pm.group.position.set(P.x, P.y + Math.abs(Math.sin(tNow * 2.2)) * 0.06, 0);
+  } else if (G.state === 'intro' && G.flyover) {
+    // stage intro flyover: sweep from ahead back to hero (skippable by tap)
+    targetX = P.x + 1.2; targetY = P.y + 2.4;
   } else {
     G.lookX = lerp(G.lookX, P.facing * TUNING.cameraLookahead * (0.35 + speedRatio * 0.65), dt * 2.6);
     targetX = P.x + TUNING.cameraViewWidth * (0.5 - TUNING.cameraPlayerScreenX) * 0.55 + G.lookX;
@@ -3934,15 +4973,35 @@ function syncVisuals(dt, tNow) {
   }
   if (G.movie) { /* updateMovie drives camX/camY */ }
   else {
-    G.camX = lerp(G.camX, targetX, 1 - Math.exp(-dt * 5.2));
+    G.camX = lerp(G.camX, targetX, 1 - Math.exp(-dt * (G.state === 'intro' ? 2.1 : 5.2)));
     if (level.autoscroll && G.state === 'playing') G.camX = Math.max(G.camX, G.autoCamX);
     G.camY = lerp(G.camY, targetY, 1 - Math.exp(-dt * 3.4));
   }
   G.trauma = Math.max(0, G.trauma - dt * TUNING.shakeDecay);
   const shakeAmp = G.trauma * G.trauma * 0.55;
   const shX = (Math.random() * 2 - 1) * shakeAmp, shY = (Math.random() * 2 - 1) * shakeAmp;
-  camera.position.set(G.camX + shX, G.camY + 2.7 + shY, CAM_DIST);
-  camera.lookAt(G.camX + shX, G.camY + shY, 0);
+  // dynamic camera: speed/height zoom, fall tilt, landing dip, dash FOV kick
+  const camFx = settings.cameraFx !== false && !settings.reducedMotion;
+  const bossNear = G.level?.boss?.alive && Math.abs(P.x - G.level.boss.x) < 11;
+  const zoomTarget = !camFx ? 0
+    : bossNear ? 2.6
+    : speedRatio * 1.15 + clamp(-P.vy, 0, 14) * 0.05
+      + (P.gliding ? 1.2 : 0) - (P.crouch ? 0.7 : 0);
+  G.camZoom = lerp(G.camZoom, zoomTarget, dt * 2.2);
+  G.camDip = Math.max(0, G.camDip - dt * 1.4);
+  const tiltTarget = camFx && !P.grounded ? clamp(P.vy * 0.0035, -0.045, 0.035) : 0;
+  G.camTilt = lerp(G.camTilt, tiltTarget, dt * 3);
+  const dipY = Math.sin(Math.min(1, G.camDip / 0.3) * Math.PI) * -0.34;
+  camera.position.set(G.camX + shX, G.camY + 2.7 + shY + dipY, CAM_DIST + G.camZoom);
+  camera.lookAt(G.camX + shX, G.camY + shY + dipY * 0.6, 0);
+  camera.rotation.z += G.camTilt;
+  const fovTarget = (G.baseFov || camera.fov) +
+    (camFx && speedRatio > 0.85 && P.grounded ? 3.2 : 0) +
+    (camFx && Math.abs(P.vx) > 10 ? 4.5 : 0);
+  if (Math.abs(camera.fov - fovTarget) > 0.05) {
+    camera.fov = lerp(camera.fov, fovTarget, dt * 4);
+    camera.updateProjectionMatrix();
+  }
   skyDome.position.set(G.camX, G.camY, -40);
   sun.position.set(G.camX + 7, G.camY + 15, 11);
   sun.target.position.set(G.camX, G.camY - 2, 0);
@@ -4026,11 +5085,25 @@ function loadTitleBackdrop() {
 resize();
 wireButtons();
 wireSettings();
+wireEditor();
 syncSettingsUI();
 applySettings();
 loadTitleBackdrop();
 setState('title');
 requestAnimationFrame(frame);
+// shared editor stage via URL hash (#edit=...)
+if (location.hash.startsWith('#edit=')) {
+  try {
+    const d = decodeEditor(decodeURIComponent(location.hash.slice(6)));
+    if (!validateEditor(d.grid).length) {
+      G.editor = { name: d.name, world: d.world, grid: d.grid, tool: '#' };
+      setTimeout(() => {
+        toast(`🛠 共有ステージ「${d.name}」を開いたよ！`, 3600);
+        startLevel(editorLevel(G.editor));
+      }, 350);
+    }
+  } catch {}
+}
 
 // PWA: cache shell for offline play; prompt-free safe update (SW skipWaiting)
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
@@ -4044,7 +5117,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 
 // debug / test hook (used by tests/smoke.mjs)
 window.__game = {
-  version: '3.0.0',
+  version: '4.0.0',
   renderer, scene, camera,
   get state() { return G.state; },
   get player() { return P; },
@@ -4056,6 +5129,8 @@ window.__game = {
   get pointerCount() { return pointers.size; },
   save: () => save,
   startStage, startEndless, startDaily, startMovie, endMovie, startAttract, stopAttract,
+  switchCharacter, startBossRush, startEditorTest, shareEditor, takePhoto,
+  editorLevel, ensureEditor, buildEditorUI, checkAchievements,
   get G() { return G; },
   giveItem: kind => giveItem(kind, P.x, P.y),
   setTier: t => { P.tier = t; updateHud(); },

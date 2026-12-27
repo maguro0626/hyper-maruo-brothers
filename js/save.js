@@ -2,7 +2,7 @@
 // v2 (ハイパーマルオブラザーズ): lives, coin bank, stamps, secret exits,
 // scarf cosmetics. v1 saves migrate keeping unlocks/stars/settings.
 export const SAVE_KEY = 'sky-island-hop-save'; // unchanged for compatibility
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export function defaultSave() {
   return {
@@ -17,10 +17,17 @@ export function defaultSave() {
     scarf: 0, seenIntro: false, ending: false,
     endlessBest: 0,
     daily: {},
+    // v4 systems
+    achievements: {}, costume: 0, taBest: {}, ghosts: {},
+    editorSlots: [], bossRushBest: 0, seenRival: {}, partnerStars: {},
+    stats: { stomps: 0, maxCombo: 0, sRanks: 0, parcels: 0, switches: 0,
+      photos: 0, editorMade: 0, editorShared: 0, bossRushClears: 0,
+      taGolds: 0, noDamageClears: 0, fastClears: 0, dailyClears: 0 },
     settings: {
       musicVol: 0.7, sfxVol: 0.9, muted: false,
       leftHanded: false, controlSize: 1, controlOpacity: 0.85,
       reducedMotion: false, haptics: true, voiceOn: true, voiceVol: 0.9,
+      weatherFx: true, reducedFlash: false, cameraFx: true,
     },
   };
 }
@@ -47,6 +54,17 @@ export function mergeSave(raw) {
   out.stamps = isObj(raw.stamps) ? raw.stamps : {};
   out.secretExits = isObj(raw.secretExits) ? raw.secretExits : {};
   out.scarf = Math.min(5, Math.max(0, Math.floor(Number(raw.scarf)) || 0));
+  out.achievements = isObj(raw.achievements) ? raw.achievements : {};
+  out.costume = Math.min(15, Math.max(0, Math.floor(Number(raw.costume)) || 0));
+  out.taBest = isObj(raw.taBest) ? raw.taBest : {};
+  out.ghosts = isObj(raw.ghosts) ? raw.ghosts : {};
+  out.editorSlots = Array.isArray(raw.editorSlots) ? raw.editorSlots.slice(0, 6) : [];
+  out.bossRushBest = Math.max(0, Math.floor(Number(raw.bossRushBest)) || 0);
+  out.seenRival = isObj(raw.seenRival) ? raw.seenRival : {};
+  out.partnerStars = isObj(raw.partnerStars) ? raw.partnerStars : {};
+  out.stats = { ...base.stats, ...(isObj(raw.stats) ? raw.stats : {}) };
+  for (const k of Object.keys(base.stats))
+    out.stats[k] = Math.max(0, Math.floor(Number(out.stats[k])) || 0);
   out.settings = { ...base.settings, ...(isObj(raw.settings) ? raw.settings : {}) };
   for (const k of ['musicVol', 'sfxVol', 'controlOpacity', 'voiceVol'])
     out.settings[k] = Math.min(1, Math.max(0, Number(out.settings[k]) || 0));
@@ -91,6 +109,8 @@ export function recordClear(save, level, result) {
     cleared: true,
     stamp: !!(prev.stamp || result.stamp),
     secret: !!(prev.secret || result.secret),
+    rank: result.rank && (!prev.rank ||
+      'CBAS'.indexOf(result.rank) > 'CBAS'.indexOf(prev.rank)) ? result.rank : prev.rank,
   };
   if (result.stamp) save.stamps[key] = true;
   const idx = (level.world - 1) * 8 + level.stage;

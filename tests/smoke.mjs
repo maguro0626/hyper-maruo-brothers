@@ -226,6 +226,179 @@ try {
     ok(`archetype ${name} (${info.kind}) renders, draw calls ${info.calls}`);
   }
 
+  // ===== v4: weather stages =====
+  const weatherSeen = {};
+  for (const [w, s] of [[1,1],[1,2],[1,3],[1,4],[2,1],[2,2],[3,1],[3,6],[4,1],[4,5],[5,1],[6,1],[6,8]]) {
+    await ev(([ww, ss]) => window.__game.startStage(ww, ss), [w, s]);
+    await waitState('playing');
+    const wk = await ev(() => window.__game.G.weather?.key);
+    if (wk && !weatherSeen[wk]) {
+      weatherSeen[wk] = `${w}-${s}`;
+      await page.waitForTimeout(350);
+      await ev(() => {
+        const g = window.__game, p = g.level.platforms[5];
+        g.teleport(p.x + 1, p.y); g.setInput({ right: true, run: true });
+      });
+      await page.waitForTimeout(500);
+      await ev(() => window.__game.setInput({ right: false, run: false }));
+      await page.screenshot({ path: `tests/screenshots/weather-${wk}.png` });
+    }
+  }
+  if (Object.keys(weatherSeen).length >= 5)
+    ok(`weather variety ${JSON.stringify(weatherSeen)}`);
+  else fail(`weather variety weak: ${JSON.stringify(weatherSeen)}`);
+
+  // ===== v4: companion switch =====
+  await ev(() => window.__game.startStage(1, 1));
+  await waitState('playing');
+  await page.waitForTimeout(600);
+  const partnerBefore = await ev(() => ({
+    active: window.__game.G.activeChar,
+    px: window.__game.G.partner.x, x: window.__game.player.x }));
+  await ev(() => window.__game.switchCharacter());
+  await page.waitForTimeout(300);
+  const partnerAfter = await ev(() => ({
+    active: window.__game.G.activeChar,
+    switches: window.__game.save().stats.switches }));
+  await page.screenshot({ path: 'tests/screenshots/companion.png' });
+  if (partnerBefore.active === 'maruo' && partnerAfter.active === 'marumi' &&
+      partnerAfter.switches >= 1)
+    ok(`companion switch maruo->marumi (partner x ${partnerBefore.px.toFixed(1)})`);
+  else fail(`companion switch failed: ${JSON.stringify({ partnerBefore, partnerAfter })}`);
+  await ev(() => window.__game.switchCharacter());
+
+  // ===== v4: time attack + ghost =====
+  await ev(async () => {
+    const v4 = await import('./js/v4.js');
+    const samples = [];
+    for (let i = 0; i < 90; i++)
+      samples.push([i / 15, i * 0.32, Math.abs(Math.sin(i / 6)) * 1.4, 1]);
+    window.__game.save().ghosts['1-1'] = v4.encodeGhost(samples);
+    window.__game.save().stages['1-1'] = { cleared: true, stars: 2 };
+    window.__game.startStage(1, 1, { ta: true });
+  });
+  await waitState('playing');
+  await ev(() => window.__game.setInput({ right: true, run: true }));
+  await page.waitForTimeout(1600);
+  await ev(() => window.__game.setInput({ right: false, run: false }));
+  const taState = await ev(() => ({
+    modeTA: window.__game.G.modeTA,
+    ghost: window.__game.G.taGhost.length,
+    recorded: window.__game.G.taRecord.length,
+    timer: document.getElementById('timer').textContent }));
+  await page.screenshot({ path: 'tests/screenshots/timeattack.png' });
+  if (taState.modeTA && taState.ghost > 50 && taState.recorded > 10)
+    ok(`time attack ghost playback+record (${JSON.stringify(taState)})`);
+  else fail(`time attack failed: ${JSON.stringify(taState)}`);
+
+  // ===== v4: rank clear screen =====
+  await ev(() => {
+    const g = window.__game;
+    g.startStage(1, 1);
+  });
+  await waitState('playing');
+  await ev(() => {
+    const g = window.__game, goal = g.level.goal;
+    g.teleport(goal.x - 0.1, goal.y + goal.poleH - 0.4);
+  });
+  await waitState('clear');
+  await page.waitForTimeout(500);
+  const rankText = await ev(() => ({
+    rank: document.getElementById('clear-rank').textContent,
+    saved: window.__game.save().stages['1-1']?.rank }));
+  await page.screenshot({ path: 'tests/screenshots/rank.png' });
+  if (['S', 'A', 'B', 'C'].includes(rankText.rank) && rankText.saved)
+    ok(`clear rank shown+saved (${JSON.stringify(rankText)})`);
+  else fail(`rank failed: ${JSON.stringify(rankText)}`);
+
+  // ===== v4: rival cutscene =====
+  await ev(() => window.__game.startMovie(
+    () => window.__game.startStage(2, 1),
+    { rival: true, cards: ['ミント「最初のワールド制覇、おめでとう！」',
+      '二人の配達レースは続く。'] }));
+  await page.waitForTimeout(1200);
+  const rivalMovie = await ev(() => !!window.__game.G.movie?.rival);
+  await page.screenshot({ path: 'tests/screenshots/rival.png' });
+  await page.tap('body', { position: { x: 195, y: 300 } });
+  await waitState('playing');
+  if (rivalMovie) ok('rival cutscene plays + skips');
+  else fail('rival cutscene missing');
+
+  // ===== v4: boss intro bar =====
+  await ev(() => window.__game.startStage(1, 8));
+  await waitState('playing');
+  await ev(() => {
+    const g = window.__game;
+    g.teleport(g.level.boss.x - 4.5, g.level.boss.y);
+  });
+  await page.waitForTimeout(600);
+  const bossBar = await ev(() => ({
+    hidden: document.getElementById('boss-bar').classList.contains('hidden'),
+    name: document.getElementById('boss-name').textContent,
+    pips: document.getElementById('boss-pips').textContent }));
+  await page.screenshot({ path: 'tests/screenshots/boss-intro.png' });
+  if (!bossBar.hidden && bossBar.pips.includes('♥'))
+    ok(`boss intro bar (${JSON.stringify(bossBar)})`);
+  else fail(`boss bar failed: ${JSON.stringify(bossBar)}`);
+
+  // ===== v4: boss rush entry =====
+  await ev(() => {
+    window.__game.save().stages['1-8'] = { cleared: true, stars: 2 };
+    window.__game.startBossRush();
+  });
+  await waitState('playing');
+  const rush = await ev(() => ({
+    rush: !!window.__game.G.bossRush, boss: !!window.__game.level.isBoss }));
+  if (rush.rush && rush.boss) ok('boss rush starts at boss stage');
+  else fail(`boss rush failed: ${JSON.stringify(rush)}`);
+  await ev(() => { window.__game.G.bossRush = null; });
+
+  // ===== v4: editor place + test + share encode =====
+  await ev(() => {
+    window.__game.G.state = 'title';
+    document.getElementById('btn-editor').click();
+  });
+  await page.waitForFunction(() => window.__game.state === 'editor');
+  await page.waitForTimeout(400);
+  const cv = await page.locator('#editor-canvas').boundingBox();
+  await page.tap('#editor-canvas', { position: { x: cv.width * 0.3, y: cv.height * 0.55 } });
+  await page.screenshot({ path: 'tests/screenshots/editor.png' });
+  const editorState = await ev(async () => {
+    const g = window.__game, ed = g.ensureEditor();
+    const v4 = await import('./js/v4.js');
+    const encoded = v4.encodeEditor(ed);
+    const decoded = v4.decodeEditor(encoded);
+    return { problems: v4.validateEditor(ed.grid),
+      roundtrip: decoded.grid.join('') === ed.grid.join(''),
+      encodedLen: encoded.length };
+  });
+  await page.tap('#btn-editor-test');
+  await waitState('playing');
+  const editorPlay = await ev(() => window.__game.level.mode);
+  if (!editorState.problems.length && editorState.roundtrip &&
+      editorPlay === 'editor')
+    ok(`editor place+validate+share-encode+test (${JSON.stringify(editorState)})`);
+  else fail(`editor failed: ${JSON.stringify({ editorState, editorPlay })}`);
+
+  // ===== v4: achievements / collection screen =====
+  await ev(() => {
+    window.__game.save().stats.stomps = 150;
+    window.__game.checkAchievements();
+    document.querySelectorAll('.screen').forEach(el => el.classList.add('hidden'));
+    window.__game.G.state = 'title';
+    document.getElementById('screen-title').classList.remove('hidden');
+    document.getElementById('btn-collection').click();
+  });
+  await page.waitForFunction(() => window.__game.state === 'collection');
+  await page.waitForTimeout(400);
+  const coll = await ev(() => ({
+    achievements: Object.keys(window.__game.save().achievements).length,
+    text: document.getElementById('collection-body').textContent.slice(0, 80) }));
+  await page.screenshot({ path: 'tests/screenshots/collection.png' });
+  if (coll.achievements >= 1 && coll.text.includes('スタンプ'))
+    ok(`achievements+collection (${JSON.stringify(coll)})`);
+  else fail(`collection failed: ${JSON.stringify(coll)}`);
+
   // endless + daily
   await ev(() => window.__game.startEndless());
   await page.waitForFunction(() =>

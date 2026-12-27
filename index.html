@@ -24,6 +24,7 @@
   <canvas id="game" aria-label="ハイパーマルオブラザーズ ゲーム画面"></canvas>
   <div id="vignette" aria-hidden="true"></div>
   <div id="damage-flash" aria-hidden="true"></div>
+  <div id="weather-flash" aria-hidden="true"></div>
   <div id="letterbox-top" class="letterbox hidden"></div>
   <div id="letterbox-bottom" class="letterbox hidden"></div>
   <div id="movie-text" class="hidden" role="status"></div>
@@ -50,6 +51,9 @@
     </div>
   </div>
   <div id="powerup-badge" class="hidden"></div>
+  <div id="combo-meter" class="hidden" aria-hidden="true"></div>
+  <div id="boss-bar" class="hidden"><div id="boss-name"></div><div id="boss-pips"></div></div>
+  <div id="mode-banner" class="hidden" role="status"></div>
   <div id="prompt" class="hidden" role="status"></div>
   <div id="popups" aria-hidden="true"></div>
   <div id="debug" class="hidden"></div>
@@ -62,6 +66,7 @@
       <button id="btn-right" class="ctl" aria-label="右へ移動">▶</button>
     </div>
     <div id="action-pad">
+      <button id="btn-switch" class="ctl small" aria-label="相棒と交代">⇄</button>
       <button id="btn-spin" class="ctl small" aria-label="スピンジャンプ">🌀</button>
       <button id="btn-run" class="ctl" aria-label="Bボタン：ダッシュ／持つ／投げる／ほのお">B</button>
       <button id="btn-jump" class="ctl big" aria-label="Aボタン：ジャンプ">A</button>
@@ -77,13 +82,17 @@
         <span class="logo-line2"><i>マ</i><i>ル</i><i>オ</i></span>
         <span class="logo-line3">ブラザーズ</span>
       </h1>
-      <p class="title-sub">空島の配達屋マルオ、大冒険！<br>6ワールド・48ステージ</p>
+      <p class="title-sub">空島の配達屋マルオ、大冒険！<br>6ワールド・48ステージ＋相棒・天候・タイムアタック</p>
       <div id="press-start">▶ PRESS START ◀</div>
       <button id="btn-play" class="primary">▶ 1P ゲーム</button>
       <div class="row">
         <button id="btn-continue">つづきから</button>
         <button id="btn-endless">♾ エンドレス</button>
         <button id="btn-daily">📅 デイリー</button>
+      </div>
+      <div class="row">
+        <button id="btn-bossrush">👑 ボスラッシュ</button>
+        <button id="btn-editor">🛠 ステージ工房</button>
       </div>
       <div class="row">
         <button id="btn-collection">🧣 コレクション</button>
@@ -106,6 +115,7 @@
       <div id="world-tabs" role="tablist"></div>
       <div id="world-info"></div>
       <div id="map-hud"></div>
+      <div class="row map-modes"><button id="btn-mode-normal" class="mini sel">▶ 通常</button><button id="btn-mode-ta" class="mini">⏱ タイムアタック</button></div>
       <div id="world-map" aria-label="ワールドマップ"></div>
       <div id="stage-grid" class="hidden"></div>
       <div id="map-plate">ステージを選んでね</div>
@@ -129,6 +139,8 @@
       <div id="intro-world">WORLD 1-1</div>
       <div id="intro-name">はじまりの平原</div>
       <div id="intro-lives">🧢 マルオ × 5</div>
+      <div id="intro-weather"></div>
+      <div id="intro-boss" class="hidden"></div>
     </div>
   </section>
 
@@ -138,6 +150,7 @@
       <h2>⏸ ポーズ</h2>
       <button id="btn-resume" class="primary">▶ つづける</button>
       <button id="btn-restart">↻ はじめから</button>
+      <button id="btn-photo">📸 フォトモード（保存）</button>
       <button id="btn-pause-settings">⚙ オプション</button>
       <button id="btn-quit">🗺 ワールドマップへ</button>
     </div>
@@ -147,6 +160,7 @@
   <section id="screen-clear" class="screen hidden dim">
     <div class="panel narrow">
       <h2 id="clear-title">🎉 コースクリア！</h2>
+      <div id="clear-rank" aria-label="クリアランク"></div>
       <div id="clear-stars" aria-label="獲得スター"></div>
       <div id="clear-stats"></div>
       <button id="btn-next" class="primary">▶ つぎのステージ</button>
@@ -192,6 +206,9 @@
       <label class="check"><input type="checkbox" id="set-haptics"> 振動フィードバック</label>
       <label class="check"><input type="checkbox" id="set-voice"> 🎙 マルオのボイス</label>
       <label>🎙 ボイス音量 <input type="range" id="set-voicevol" min="0" max="100"></label>
+      <label class="check"><input type="checkbox" id="set-weather"> 🌦 天候・時間帯エフェクト</label>
+      <label class="check"><input type="checkbox" id="set-flash"> ⚡ 雷などの点滅を減らす</label>
+      <label class="check"><input type="checkbox" id="set-camera"> 🎥 カメラ演出（ズーム・傾き）</label>
       <hr>
       <div class="row">
         <button id="btn-export">💾 セーブを書き出す</button>
@@ -220,6 +237,8 @@
         <li>落下中A長押しで<b>マフラー滑空</b>（スタミナ制、風の輪で回復）。水中はA連打で泳ぐ。</li>
         <li>📦荷物はBで持ってポストへ配達ボーナス。隠しスタンプを集めるとマフラーの色が増える。相棒の小鳥が隠しブロックを教えてくれるよ。</li>
         <li>ゴールは旗。高い位置でつかむほど高得点＆花火。鍵＋鍵穴で秘密の出口もある。</li>
+        <li><b>⇄ボタン（Vキー）</b>で相棒マルミと交代。マルミはジャンプが高く、<b>ティール色の星</b>はマルミでしか取れない。落っこちても泡で戻ってくるよ。</li>
+        <li>クリアで<b>ランクS〜C</b>判定。マップの<b>タイムアタック</b>では自分のゴーストと競争できる。👑ボスラッシュ、🛠ステージ工房（自作ステージをURL共有）もあるよ。</li>
         <li>キーボード：←→/AD 移動、↓/S しゃがむ、↑/W ドア、Z/Space ジャンプ、X/Shift Bボタン、C スピン、P ポーズ、M ミュート。</li>
       </ul>
       <button id="btn-credits">📜 クレジット</button>
@@ -238,6 +257,36 @@
         <p>ゲーム制作の知見・参考リポジトリ・ライセンスの詳細はリポジトリ内の <code>RESEARCH.md</code> / <code>CREDITS.md</code> をご覧ください。</p>
         <p>Thanks: ゲームフィール／レベルデザイン／Webゲーム制作に関する知見を公開してくださった開発者の皆さん。</p>
       </div>
+    </div>
+  </section>
+
+  <!-- Stage editor -->
+  <section id="screen-editor" class="screen hidden dim">
+    <div class="panel editor-panel">
+      <div class="panel-head">
+        <button class="back" data-back aria-label="もどる">◀</button>
+        <h2>🛠 ステージ工房</h2><span></span>
+      </div>
+      <div class="row">
+        <input id="editor-name" maxlength="16" value="わたしのステージ" aria-label="ステージ名">
+        <select id="editor-world" aria-label="ワールド">
+          <option value="1">W1 草原</option><option value="2">W2 夕焼け</option>
+          <option value="3">W3 氷</option><option value="4">W4 港</option>
+          <option value="5">W5 工場</option><option value="6">W6 星空</option>
+        </select>
+      </div>
+      <div id="editor-palette" role="toolbar" aria-label="パレット"></div>
+      <canvas id="editor-canvas" width="640" height="288" aria-label="ステージ編集グリッド"></canvas>
+      <div class="row">
+        <button id="btn-editor-test" class="primary">▶ テストプレイ</button>
+        <button id="btn-editor-share">🔗 URLをコピー</button>
+      </div>
+      <div class="row">
+        <button id="btn-editor-save">💾 スロットに保存</button>
+        <button id="btn-editor-clear">🧹 まっさらに</button>
+      </div>
+      <div id="editor-slots"></div>
+      <p class="small-note">指でなぞって置く／消す。スタート🚩とゴール🏁が必須。共有URLを開くとそのステージで遊べるよ。</p>
     </div>
   </section>
 
