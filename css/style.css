@@ -336,3 +336,119 @@ button.mini { width:44px; height:44px; padding:0; border-radius:50%; }
 .ctl.small { width:calc(var(--ctl) * .82); height:calc(var(--ctl) * .82); }
 #btn-run { font-size:calc(var(--ctl) * .46); }
 .map-node.locked { opacity:.68; }
+
+/* ---------- v4 fix pass: HUD grid, big thumb controls, screen audit ---------- */
+#hud {
+  display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  gap: 6px; align-items: start; z-index: 7;
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) 8px 0;
+}
+#hud-left, #hud-center, #hud-right {
+  height: 54px; padding: 4px 10px; border-radius: 16px;
+  display: flex; flex-direction: column; justify-content: center;
+  overflow: hidden; min-width: 0;
+}
+#hud-left { align-items: flex-start; }
+#hud-center { align-items: center; min-width: 96px; }
+#hud-right { flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; }
+#hud-right .hud-stack { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; }
+#score-line { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#lives-line { font-size: 15px; line-height: 1.2; white-space: nowrap; }
+#stage-name { font-size: 16px; font-weight: 900; line-height: 1.15; max-width: 34vw; }
+#timer { font-size: 16px; line-height: 1.2; }
+#coin-count, #gem-count { font-size: 15px; line-height: 1.25; }
+#btn-pause { width: 42px; height: 42px; font-size: 16px; padding: 0; margin: 0;
+  display: flex; align-items: center; justify-content: center; }
+#reserve-box {
+  position: absolute; left: 8px; top: calc(env(safe-area-inset-top, 0px) + 70px);
+  width: 50px; height: 50px; margin: 0; z-index: 7; font-size: 22px;
+  display: flex; align-items: center; justify-content: center;
+}
+#powerup-badge { top: calc(env(safe-area-inset-top, 0px) + 128px); left: 8px; z-index: 7; }
+#stamina-wrap { width: 76px; }
+#prompt { bottom: calc(env(safe-area-inset-bottom, 0px) + 196px); z-index: 8;
+  white-space: normal; text-align: center; max-width: 92vw; }
+#popups { z-index: 8; }
+#toast { top: calc(env(safe-area-inset-top, 0px) + 132px); z-index: 30; }
+
+/* controls: large invisible pad zones + big buttons in thumb reach */
+#controls {
+  --ctl: calc(72px * var(--ctl-size, 1));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  padding: 0 6px; z-index: 7; align-items: flex-end;
+}
+#move-pad, #action-pad {
+  position: relative; width: min(48vw, 204px); height: 172px;
+  pointer-events: auto; touch-action: none;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+.ctl {
+  position: absolute; margin: 0; padding: 0;
+  width: var(--ctl); height: var(--ctl);
+  transition: transform .05s ease, background .05s ease;
+  -webkit-touch-callout: none;
+}
+.ctl.active { transform: scale(.9); background: rgba(255,248,234,.88); color: #2e2440; }
+#btn-left  { left: 0; bottom: 4px; }
+#btn-right { right: 0; bottom: 4px; }
+#btn-down  { left: 50%; top: 2px; transform: translateX(-50%);
+  width: calc(var(--ctl) * .8); height: calc(var(--ctl) * .8); }
+#btn-down.active { transform: translateX(-50%) scale(.9); }
+#btn-jump { right: 0; bottom: 0; width: calc(var(--ctl) * 1.32); height: calc(var(--ctl) * 1.32); }
+#btn-run  { left: 0; bottom: 30px; width: calc(var(--ctl) * 1.04); height: calc(var(--ctl) * 1.04); }
+#btn-spin { left: 34%; top: 0; width: calc(var(--ctl) * .8); height: calc(var(--ctl) * .8); }
+#controls.lefty { flex-direction: row-reverse; }
+#controls.lefty #move-pad { transform: scaleX(-1); }
+#controls.lefty #btn-jump { left: 0; right: auto; }
+#controls.lefty #btn-run  { right: 0; left: auto; }
+#controls.lefty #btn-spin { right: 34%; left: auto; }
+
+/* screens: fit small/tall viewports, no clipped panels or wrapped labels */
+.panel { max-height: calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 24px); }
+#world-map { height: min(330px, 40dvh); }
+.map-node { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
+.map-node.castle { width: 56px; height: 56px; margin: -28px 0 0 -28px; }
+#map-plate { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#world-info { margin-bottom: 6px; }
+.panel-head h2 { font-size: clamp(20px, 6vw, 24px); white-space: nowrap; }
+button { min-height: 48px; }
+.row button { min-height: 50px; }
+#intro-world { font-size: clamp(34px, 11vw, 44px); }
+.gameover-title { font-size: clamp(40px, 13vw, 52px); }
+.ending-title { font-size: clamp(26px, 8vw, 34px); }
+@media (max-height: 780px) {
+  .title-box { transform: none; }
+  .logo-line1 { font-size: clamp(32px, 10vw, 44px); }
+  .logo-line2 { font-size: clamp(46px, 14vw, 64px); }
+  .logo-line3 { font-size: clamp(20px, 6vw, 27px); }
+  .title-sub { margin-bottom: 8px; }
+  #press-start { margin: 4px 0 0; }
+  .title-box button { padding: 10px 6px; margin: 3px 0; }
+  .title-box button.primary { padding: 13px 20px; }
+  .title-footer { margin-top: 6px; }
+}
+@media (max-width: 370px) {
+  #score-line { font-size: 11px; }
+  #lives-line, #coin-count, #gem-count { font-size: 13.5px; }
+  #stage-name { font-size: 14.5px; }
+  #hud-center { min-width: 84px; }
+  #btn-pause { width: 38px; height: 38px; }
+}
+#map-plate { white-space: normal; line-height: 1.35; }
+#screen-settings .row button { font-size: 13.5px; padding: 12px 4px; }
+.title-sub { display: inline-block; background: rgba(46,36,64,.55);
+  border-radius: 14px; padding: 6px 16px; }
+#title-stats { display: inline-block; background: rgba(46,36,64,.45);
+  border-radius: 999px; padding: 2px 14px; }
+/* tutorial banner: upper-third, solid, clear of hero/HUD/buttons */
+#prompt {
+  top: calc(env(safe-area-inset-top, 0px) + 128px); bottom: auto;
+  background: rgba(33,48,74,.94); color: #fff8ea;
+  border: 2.5px solid #fff8ea; box-shadow: 0 4px 0 rgba(46,36,64,.85);
+  font-size: 17px; line-height: 1.45; padding: 10px 18px;
+  border-radius: 18px; width: max-content; max-width: 92vw;
+}
+#toast { top: calc(env(safe-area-inset-top, 0px) + 196px); }
+#powerup-badge { top: calc(env(safe-area-inset-top, 0px) + 196px); }
+#controls { --ctl: min(calc(72px * var(--ctl-size, 1)), 18.5vw); }
+#prompt { font-size: 16px; }

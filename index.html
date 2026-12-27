@@ -7,8 +7,12 @@
 <meta name="description" content="ハイパーマルオブラザーズ スマホ縦画面で遊ぶ横スクロール3Dアクション。6ワールド48ステージ＋エンドレス＋デイリー。">
 <title>ハイパーマルオブラザーズ HYPER MARUO BROTHERS</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon.svg">
+<link rel="icon" href="icons/favicon-64.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ハイパーマルオ">
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">
 { "imports": { "three": "./js/vendor/three.module.js",
@@ -38,8 +42,10 @@
       <div id="stamina-wrap" class="hidden"><div id="stamina-bar"></div></div>
     </div>
     <div id="hud-right">
-      <div id="coin-count">🪙×00</div>
-      <div id="gem-count">💎 ○○○</div>
+      <div class="hud-stack">
+        <div id="coin-count">🪙×00</div>
+        <div id="gem-count">💎 ○○○</div>
+      </div>
       <button id="btn-pause" aria-label="ポーズ">⏸</button>
     </div>
   </div>

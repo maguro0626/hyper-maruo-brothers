@@ -533,7 +533,8 @@ function buildStage(level) {
   // ----- scatter: grass, flowers, pebbles, mushrooms/crystals -----
   const decoPlats = statics.filter(p => p.type === 'normal' && p.w > 2.6 && !p.bonus);
   const pickPlat = () => decoPlats[Math.floor(rng() * decoPlats.length)] || statics[0];
-  const edgeZ = () => (rng() < 0.62 ? 1.15 + rng() * 0.75 : -1.85 + rng() * 0.6);
+  // decor ALWAYS behind the play plane (z<0): foreground objects occluded the hero
+  const edgeZ = () => -1.15 - rng() * 0.75;
   // grass tuft = 3 merged faceted blades, wind-sway shader
   const blade = new THREE.ConeGeometry(0.07, 0.55, 5); blade.translate(0, 0.27, 0);
   const tuftGeo = mergeGeo([0, 1, 2].map(i => {
@@ -585,7 +586,7 @@ function buildStage(level) {
   for (let i = 0; i < shroomN; i++) {
     const p = pickPlat(), s = 0.7 + rng() * 1.2;
     setInst(shroomIM, i, p.x + 0.35 + rng() * (p.w - 0.7), p.y + 0.16 * s,
-      rng() < 0.5 ? 1.5 + rng() * 0.4 : -1.7 + rng() * 0.4, s, s, s,
+      -1.55 - rng() * 0.35, s, s, s,
       jitterCol(level.world === 6 || level.world === 3 ? 0x7fe8ff : 0xff8fa3, 0.06));
   }
   g.add(shroomIM);
@@ -623,7 +624,7 @@ function buildStage(level) {
   for (let i = 0; i < treeN; i++) {
     const p = pickPlat();
     const tx = p.x + 0.55 + rng() * (p.w - 1.1);
-    const tz = rng() < 0.78 ? -1.45 + rng() * 0.55 : 1.55 + rng() * 0.3;
+    const tz = -1.5 - rng() * 0.45;
     const s = 0.95 + rng() * 0.85;
     setInst(trunkIM, i, tx, p.y + 0.5 * s, tz, s, s, s, jitterCol(A.trunk, 0.05),
       level.world === 4 ? (rng() - 0.5) * 0.22 : 0);
@@ -640,7 +641,7 @@ function buildStage(level) {
   for (let i = 0; i < 42; i++) {
     const p = pickPlat(), s = 0.8 + rng() * 0.55;
     setInst(crateIM, i, p.x + 0.5 + rng() * (p.w - 1), p.y + 0.31 * s,
-      rng() < 0.6 ? -1.5 : 1.45, s, s, s, jitterCol(0xd9a86c, 0.06), 0, rng() * 0.7);
+      -1.55 - rng() * 0.3, s, s, s, jitterCol(0xd9a86c, 0.06), 0, rng() * 0.7);
   }
   g.add(crateIM);
   const barrelIM = new THREE.InstancedMesh(
@@ -650,7 +651,7 @@ function buildStage(level) {
   for (let i = 0; i < 36; i++) {
     const p = pickPlat(), s = 0.85 + rng() * 0.5;
     setInst(barrelIM, i, p.x + 0.5 + rng() * (p.w - 1), p.y + 0.36 * s,
-      rng() < 0.6 ? -1.55 : 1.5, s, s, s, jitterCol(level.world === 5 ? 0xb8a6d9 : 0xa87a4e, 0.06));
+      -1.6 - rng() * 0.3, s, s, s, jitterCol(level.world === 5 ? 0xb8a6d9 : 0xa87a4e, 0.06));
   }
   g.add(barrelIM);
   // lanterns: posts + emissive orbs + glow sprites (few, culled in sync)
@@ -1085,17 +1086,7 @@ function buildStage(level) {
     g.add(im); G.parallax.push(im);
   }
   G.bgIslands = G.parallax[0];
-  // foreground wisps at frame edges only (near camera, very transparent)
-  const wispIM = new THREE.InstancedMesh(cloudGeometry(),
-    new THREE.MeshBasicMaterial({ color: A.cloudLit, transparent: true, opacity: 0.16,
-      depthWrite: false }),
-    14);
-  wispIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  wispIM.frustumCulled = false;
-  wispIM.userData.seeds = Array.from({ length: 14 }, () => ({
-    x: rng() * 190 - 35, y: -8.5 + rng() * 4, z: 5.5 + rng() * 3,
-    s: 1.6 + rng() * 1.8, par: 1.12, drift: 0.2 }));
-  g.add(wispIM); G.wisps = wispIM;
+  G.wisps = null; // no foreground layer: it occluded gameplay (user feedback)
 
   // sun / moon glow sprite + god-ray planes
   G.sunGlow = makeGlow(A.sun, A.night ? 10 : 11, A.night ? 0.42 : 0.45);
@@ -1142,7 +1133,7 @@ function buildStage(level) {
   {
     const n = 240, pos = new Float32Array(n * 3);
     const seeds = Array.from({ length: n }, () => ({
-      x: rng() * 30 - 15, y: rng() * 24 - 12, z: -6 + rng() * 9,
+      x: rng() * 30 - 15, y: rng() * 24 - 12, z: -6 + rng() * 5,
       ph: rng() * 6.28, sp: 0.4 + rng() * 0.9 }));
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -2217,9 +2208,12 @@ function stepSim(dt) {
       P.vx = 0; P.vy = 0;
     }
   }
-  // tutorial prompts
-  let promptText = '';
-  for (const pr of level.prompts) if (P.x > pr.x - 2 && P.x < pr.x + 9) promptText = pr.text;
+  // tutorial prompts: exactly one, nearest upcoming, short window (no stacking)
+  let promptText = '', bestD = Infinity;
+  if (G.state === 'playing') for (const pr of level.prompts) {
+    const d = pr.x - P.x;
+    if (d > -3.5 && d < 4.5 && Math.abs(d) < bestD) { bestD = Math.abs(d); promptText = pr.text; }
+  }
   const promptEl = $('prompt');
   if (promptText && promptEl.textContent !== promptText) promptEl.textContent = promptText;
   promptEl.classList.toggle('hidden', !promptText);
@@ -3017,10 +3011,7 @@ function setState(state) {
   else if (state === 'gameover') showScreen('gameover');
   else if (state === 'ending') showScreen('ending');
   else showScreen(null);
-  if (state !== 'playing') {
-    input.left = input.right = input.jump = input.run = input.down = false;
-    syncControlVisuals();
-  }
+  if (state !== 'playing' && window.__clearAllInput) window.__clearAllInput();
 }
 function refreshTitleStats() {
   const stars = Object.values(save.stages).reduce((n, s) => n + (s.stars || 0), 0);
@@ -3384,17 +3375,43 @@ function wireSettings() {
 
 // ---------- input: keyboard + touch (A jump / B run-carry-fire / spin / ▼) ----------
 const keyHeld = { left: false, right: false, jump: false, run: false, down: false, up: false };
-const pointers = new Map(); // pointerId -> action
+const pointers = new Map(); // pointerId -> { action, last } (last = event time, watchdog)
+// Stuck-button hardening: EVERY exit path clears pointers + keys + visuals.
+function clearAllInput() {
+  for (const padId of ['move-pad', 'action-pad']) {
+    const pad = $(padId);
+    for (const id of pointers.keys())
+      try { if (pad.hasPointerCapture?.(id)) pad.releasePointerCapture(id); } catch {}
+  }
+  pointers.clear();
+  for (const k of Object.keys(keyHeld)) keyHeld[k] = false;
+  input.left = input.right = input.jump = input.run = input.down = input.up = false;
+  input.jumpQueued = input.runQueued = input.spinQueued = false;
+  syncControlVisuals();
+}
+window.__clearAllInput = clearAllInput;
+// Watchdog: a pointer with no events for 20s is assumed lost (iOS gesture
+// takeover etc.) and force-released so nothing stays pressed forever.
+setInterval(() => {
+  const now = performance.now(); let changed = false;
+  for (const [id, v] of pointers)
+    if (now - v.last > 20000) { pointers.delete(id); changed = true; }
+  if (changed) recomputeInput();
+}, 1000);
+// Nearest-button hit test: pads are large invisible zones, so there are
+// no dead gaps; sliding a thumb switches action, multi-touch is per-pointer.
 function padAction(pad, x, y) {
+  let best = null, bestScore = Infinity;
   for (const btn of pad.querySelectorAll('.ctl')) {
     const r = btn.getBoundingClientRect();
-    if (x >= r.left - 14 && x <= r.right + 14 && y >= r.top - 18 && y <= r.bottom + 18)
-      return btn.id.replace('btn-', '');
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const d = Math.hypot(x - cx, y - cy) - Math.max(r.width, r.height) / 2;
+    if (d < bestScore) { bestScore = d; best = btn.id.replace('btn-', ''); }
   }
-  return null;
+  return bestScore < 44 ? best : null; // generous slop beyond the visual circle
 }
 function recomputeInput() {
-  const actions = new Set(pointers.values());
+  const actions = new Set([...pointers.values()].map(v => v.action));
   const prev = { jump: input.jump, run: input.run };
   input.left = actions.has('left') || keyHeld.left;
   input.right = actions.has('right') || keyHeld.right;
@@ -3416,6 +3433,7 @@ function syncControlVisuals() {
   $('btn-down').classList.toggle('active', input.down);
   $('btn-jump').classList.toggle('active', input.jump);
   $('btn-run').classList.toggle('active', input.run);
+  $('btn-spin').classList.toggle('active', [...pointers.values()].some(v => v.action === 'spin'));
 }
 const KEYMAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   ArrowDown: 'down', KeyS: 'down', ArrowUp: 'up', KeyW: 'up' };
@@ -3447,41 +3465,54 @@ function togglePause() {
   else if (G.state === 'paused') { setState('playing'); playLevelMusic(G.level); }
 }
 document.addEventListener('visibilitychange', () => {
+  clearAllInput();
   if (document.hidden && G.state === 'playing') togglePause();
 });
-addEventListener('blur', () => { if (G.state === 'playing') togglePause(); });
+addEventListener('blur', () => { clearAllInput(); if (G.state === 'playing') togglePause(); });
+addEventListener('pagehide', clearAllInput);
+addEventListener('orientationchange', clearAllInput);
+addEventListener('touchcancel', clearAllInput, { passive: true });
 
 for (const padId of ['move-pad', 'action-pad']) {
   const pad = $(padId);
+  const press = (e, action) => {
+    const prev = pointers.get(e.pointerId)?.action;
+    if (action === 'spin' && prev !== 'spin') input.spinQueued = true;
+    if (action && prev !== action) haptic(8);
+    pointers.set(e.pointerId, { action, last: performance.now() });
+    recomputeInput();
+  };
   pad.addEventListener('pointerdown', e => {
     e.preventDefault(); audio.unlock(); voice.preload();
     if (G.attract) { stopAttract(); return; }
-    pad.setPointerCapture(e.pointerId);
-    const action = padAction(pad, e.clientX, e.clientY);
-    if (action === 'spin') {
-      input.spinQueued = true;
-      $('btn-spin').classList.add('active');
-      setTimeout(() => $('btn-spin').classList.remove('active'), 160);
-    }
-    pointers.set(e.pointerId, action);
-    recomputeInput();
+    try { pad.setPointerCapture(e.pointerId); } catch {}
+    press(e, padAction(pad, e.clientX, e.clientY));
   });
   pad.addEventListener('pointermove', e => {
     if (!pointers.has(e.pointerId)) return;
+    e.preventDefault();
     const action = padAction(pad, e.clientX, e.clientY);
-    if (action !== pointers.get(e.pointerId)) {
-      pointers.set(e.pointerId, action);
-      recomputeInput();
-    }
+    if (action !== pointers.get(e.pointerId)?.action) press(e, action);
+    else pointers.get(e.pointerId).last = performance.now();
   });
   const release = e => {
+    if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
+    try { if (pad.hasPointerCapture?.(e.pointerId)) pad.releasePointerCapture(e.pointerId); } catch {}
     recomputeInput();
   };
   pad.addEventListener('pointerup', release);
   pad.addEventListener('pointercancel', release);
+  pad.addEventListener('lostpointercapture', release);
+  // leave/out only matter if capture failed (with capture, slide keeps working)
+  const leave = e => { try { if (!pad.hasPointerCapture?.(e.pointerId)) release(e); } catch { release(e); } };
+  pad.addEventListener('pointerleave', leave);
+  pad.addEventListener('pointerout', leave);
+  // iOS: stop touch scrolling/callout/double-fire; pointer events drive input
+  for (const t of ['touchstart', 'touchmove'])
+    pad.addEventListener(t, e => e.preventDefault(), { passive: false });
 }
-addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('contextmenu', e => { e.preventDefault(); clearAllInput(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
 addEventListener('pointerdown', e => {
   audio.unlock(); voice.preload();
@@ -3700,7 +3731,7 @@ function syncVisuals(dt, tNow) {
     im.instanceMatrix.needsUpdate = true;
   };
   wrapLayer(G.clouds, 0.52);
-  wrapLayer(G.wisps, 0.42);
+  if (G.wisps) wrapLayer(G.wisps, 0.42);
   for (const im of G.parallax) {
     im.userData.seeds.forEach((sd, i) => {
       const x = wrapX(sd.x, G.camX, sd.par, 200);
@@ -4021,6 +4052,8 @@ window.__game = {
   get coins() { return G.coins; },
   get gems() { return G.gems; },
   get time() { return G.time; },
+  get input() { return input; },
+  get pointerCount() { return pointers.size; },
   save: () => save,
   startStage, startEndless, startDaily, startMovie, endMovie, startAttract, stopAttract,
   get G() { return G; },

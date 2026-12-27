@@ -422,17 +422,17 @@ export function generateLevel({ world = 1, stage = 1, mode = 'stage', seed = nul
     const p3 = spine[3];
     addEnemy('shellback', p3.x + 1.4, p3.y, p3.x + 0.4, p3.x + p3.w - 0.4);
     prompts.push(
-      { x: 1.5, text: '◀ ▶ あるく／Bボタン長押しでダッシュ！' },
+      { x: 1.5, text: '◀▶ あるく／B長押しでダッシュ！' },
       { x: 4.2, text: 'ブロックを下からたたこう！' },
       { x: 8.0, text: '敵は上からふめるよ' },
       { x: 13.0, text: 'れんがは大きくなると壊せる' },
-      { x: 20.0, text: '甲羅はふんで→蹴る／Bで持てる' },
+      { x: 20.0, text: '甲羅はふんで蹴る／Bで持てる' },
       { x: 34.0, text: '土管の上で▼＝ボーナス部屋' },
       { x: 60.0, text: '旗のてっぺんをねらおう！' });
   } else if (mode === 'stage') {
     prompts.push({ x: 6, text: `${arch.name}：${W.feature}` });
     if (kind === 'water') prompts.push({ x: 16, text: '水中はジャンプ連打で泳ぐ' });
-    if (kind === 'ghost') prompts.push({ x: 16, text: 'ドアの前で▲／おばけは背を向けると動く' });
+    if (kind === 'ghost') prompts.push({ x: 16, text: 'ドアの前で▲／おばけは背向けで動く' });
     if (kind === 'autoscroll') prompts.push({ x: 10, text: '画面が進む！置いていかれないで' });
   }
 
