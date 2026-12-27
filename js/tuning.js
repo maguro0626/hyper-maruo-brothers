@@ -1,81 +1,109 @@
 // ============================================================
 // TUNING — single source of truth for game-feel constants.
-// Values derived from platformer game-feel research (see RESEARCH.md):
-// coyote time, jump buffering, variable jump height, apex hang,
-// asymmetric gravity, fast accel / short stop, generous stomp.
+// Mario-grammar movement (mechanics only, original expression):
+// walk/run momentum + skid, speed-scaled jump, spin/wall/triple/
+// long jumps, ground pound, swim, shell physics. See RESEARCH.md.
 // ============================================================
 
 export const TUNING = {
-  // --- fixed-step simulation ---
   simHz: 60,
-  maxFrameDt: 0.1, // clamp dt so tab-switches / hitches never tunnel
+  maxFrameDt: 0.1,
 
-  // --- horizontal movement (units = metres-ish, player ~1.15u tall) ---
-  runSpeed: 6.4, // max horizontal speed
-  groundAccel: 60, // reach full speed in ~0.11s
-  groundDecel: 55, // stop in ~0.12s (research: 90–140ms)
-  airAccel: 39, // 0.65x ground accel = air control
-  airDecel: 12,
-  iceAccel: 14, // world 3 slippery surface
-  iceDecel: 4.5,
-  turnBoost: 1.9, // extra accel when reversing direction (snappy turns)
+  // --- horizontal movement: walk vs RUN (hold B) with momentum ---
+  walkSpeed: 4.3,
+  runSpeed: 7.7, // full run (builds up; needed for long gaps/triple jump)
+  groundAccel: 30, // ~0.14s to walk speed, run keeps building
+  runAccel: 17, // extra build-up toward run speed while B held
+  groundDecel: 34, // momentum stop (not instant)
+  skidDecel: 46, // reversing at speed: skid + dust, then turn
+  airAccel: 24,
+  airDecel: 3.5, // air keeps momentum (Mario arc commitment)
+  iceAccel: 9,
+  iceDecel: 2.6,
+  turnBoost: 1.55,
 
-  // --- jump: height ~3.1u, time-to-apex ~0.36s ---
+  // --- jump: height ~3.1u standing, faster run = higher/farther ---
   jumpHeight: 3.1,
   jumpTimeToApex: 0.36,
-  fallGravityMult: 1.55, // fall faster than rise
-  apexGravityMult: 0.5, // half gravity near apex (|vy| small) -> hang time
+  runJumpBoost: 0.17, // +17% jump velocity at full run
+  fallGravityMult: 1.55,
+  apexGravityMult: 0.5,
   apexVyThreshold: 3.2,
-  jumpCutMult: 0.47, // releasing jump early multiplies vy (variable height)
-  maxFallSpeed: 17,
-  coyoteTime: 0.125, // 125ms grace after leaving a ledge
-  jumpBufferTime: 0.145, // 145ms input buffer before landing
-  cornerCorrection: 0.22, // nudge around ceiling corners instead of bonking
+  jumpCutMult: 0.47,
+  maxFallSpeed: 17.5,
+  coyoteTime: 0.11,
+  jumpBufferTime: 0.14,
+  cornerCorrection: 0.22,
+  // special jumps
+  spinJumpMult: 0.92, spinFallSpeed: 5.2, spinBounce: 13.5,
+  wallSlideSpeed: 2.3, wallJumpVx: 6.4, wallJumpMult: 0.98,
+  tripleJumpMult: 1.24, tripleWindow: 0.28, tripleMinSpeed: 6.2,
+  longJumpVx: 11.8, longJumpMult: 0.8,
+  poundStall: 0.17, poundSpeed: 20,
 
-  // --- dash / glide ---
-  dashSpeed: 13.5,
-  dashTime: 0.16,
-  dashCooldown: 0.55,
-  glideFallSpeed: 2.6,
+  // --- swim ---
+  swimStrokeVy: 4.6, swimSink: 2.1, swimSpeed: 3.9, swimGravity: 7,
 
-  // --- combat / damage ---
+  // --- scarf glide (original) / cape suit ---
+  glideFallSpeed: 3.1, capeGlideFall: 2.0,
+  glideStaminaMax: 100, glideDrain: 26, // ~3.8s of glide
+  dashSpeed: 13.5, dashTime: 0.16, dashCooldown: 0.55, // legacy (unused ok)
+
+  // --- combat / damage / shells / fireballs ---
   stompBounce: 10.5,
-  stompBounceHeld: 15.5, // higher bounce if jump held (classic feel)
-  springVelocity: 21,
-  hurtKnockbackX: 5.5,
-  hurtKnockbackY: 7.5,
-  invulnTime: 1.4,
-  hitstopStomp: 0.045, // 45ms
-  hitstopHurt: 0.09, // 90ms
+  stompBounceHeld: 15.8,
+  springVelocity: 21.5,
+  noteBounce: 16.5,
+  hurtKnockbackX: 5.0,
+  hurtKnockbackY: 7.0,
+  invulnTime: 2.0, // post-downgrade i-frames
+  starTime: 11,
+  shellSpeed: 8.6, shellReviveTime: 8.5,
+  fireballSpeed: 10.5, fireballBounce: 5.2, fireballMax: 2,
+  hitstopStomp: 0.045,
+  hitstopHurt: 0.09,
   hitstopGem: 0.035,
-  respawnDelay: 0.55, // <=600ms back in action, no lives system
+  respawnDelay: 0.9,
 
   // --- camera ---
-  cameraLookahead: 1.6, // units ahead in facing direction, eased
-  cameraPlayerScreenX: 0.38, // player sits ~38% from left when running right
-  cameraViewWidth: 10.6, // world units visible horizontally (portrait-first)
+  cameraLookahead: 1.7,
+  cameraPlayerScreenX: 0.38,
+  cameraViewWidth: 9.4,
   cameraYDeadzone: 1.1,
-  shakeDecay: 1.6, // trauma decays per second; offset = trauma^2
+  shakeDecay: 1.6,
+  autoscrollSpeed: 2.05,
 
-  // --- player body ---
+  // --- player body (small / big tiers) ---
   playerW: 0.72,
-  playerH: 1.12,
+  playerH: 0.98, // small
+  playerHBig: 1.38,
 };
 
-// Derived jump physics: g = 2h / t^2, v0 = g * t.
 export function jumpPhysics(gravityScale = 1) {
   const g = (2 * TUNING.jumpHeight) / (TUNING.jumpTimeToApex ** 2) * gravityScale;
-  const v0 = Math.sqrt(2 * g * TUNING.jumpHeight); // same height at any gravity
+  const v0 = Math.sqrt(2 * g * TUNING.jumpHeight);
   const tUp = v0 / g;
   const tDown = Math.sqrt((2 * TUNING.jumpHeight) / (g * TUNING.fallGravityMult));
   const airTime = tUp + tDown;
+  // run jump: boosted velocity, run speed horizontal
+  const runV = v0 * (1 + TUNING.runJumpBoost);
+  const runAir = runV / g + Math.sqrt(2 * (runV ** 2 / (2 * g)) / (g * TUNING.fallGravityMult));
   return {
     gravity: g,
     jumpVelocity: v0,
     timeToApex: tUp,
     airTime,
-    maxJumpDistance: TUNING.runSpeed * airTime,
-    // Level-design rule from research: required gaps <= 80% of max jump.
-    maxRequiredGap: TUNING.runSpeed * airTime * 0.8,
+    maxJumpDistance: TUNING.walkSpeed * airTime,
+    runJumpHeight: runV ** 2 / (2 * g),
+    runAirTime: runAir,
+    runJumpDistance: TUNING.runSpeed * runAir,
+    // required gaps stay inside walk-jump envelope unless a run-up exists
+    maxRequiredGap: TUNING.walkSpeed * airTime * 0.92,
+    maxRunGap: TUNING.runSpeed * runAir * 0.82,
+    spinJumpHeight: TUNING.jumpHeight * TUNING.spinJumpMult ** 2,
+    tripleJumpHeight: TUNING.jumpHeight * (1 + TUNING.runJumpBoost) ** 2 * TUNING.tripleJumpMult ** 2,
+    longJumpDistance: TUNING.longJumpVx *
+      ((v0 * TUNING.longJumpMult) / g +
+        Math.sqrt(2 * (v0 * TUNING.longJumpMult) ** 2 / (2 * g) / (g * TUNING.fallGravityMult))),
   };
 }

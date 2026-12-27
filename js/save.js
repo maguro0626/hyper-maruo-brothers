@@ -1,19 +1,26 @@
 // Versioned localStorage save: defaults-merge + migration, export/import/reset.
-export const SAVE_KEY = 'sky-island-hop-save';
-export const SAVE_VERSION = 1;
+// v2 (ハイパーマルオブラザーズ): lives, coin bank, stamps, secret exits,
+// scarf cosmetics. v1 saves migrate keeping unlocks/stars/settings.
+export const SAVE_KEY = 'sky-island-hop-save'; // unchanged for compatibility
+export const SAVE_VERSION = 2;
 
 export function defaultSave() {
   return {
     version: SAVE_VERSION,
-    unlocked: 1, // highest stage index (1-based across 48) available
-    stages: {}, // "w-s" -> {stars, bestTime, gems, coins, cleared}
+    unlocked: 1,
+    stages: {}, // "w-s" -> {stars, bestTime, gems, coins, cleared, stamp, secret}
     totalCoins: 0,
+    coinBank: 0, // toward 100-coin 1UP
+    lives: 5,
+    stamps: {}, // "w-s" -> true (hidden stamp per stage)
+    secretExits: {}, // "w-s" -> true
+    scarf: 0, seenIntro: false, ending: false,
     endlessBest: 0,
-    daily: {}, // "2026-12-27" -> {stars, time}
+    daily: {},
     settings: {
       musicVol: 0.7, sfxVol: 0.9, muted: false,
       leftHanded: false, controlSize: 1, controlOpacity: 0.85,
-      reducedMotion: false, haptics: true,
+      reducedMotion: false, haptics: true, voiceOn: true, voiceVol: 0.9,
     },
   };
 }
@@ -24,19 +31,24 @@ function isObj(v) { return v && typeof v === 'object' && !Array.isArray(v); }
 export function mergeSave(raw) {
   const base = defaultSave();
   if (!isObj(raw)) return base;
-  // v0 (pre-versioning) had flat {unlocked, stars:{}} — migrate it.
-  if (raw.version === undefined && isObj(raw.stars)) {
+  if (raw.version === undefined && isObj(raw.stars)) { // v0 shape
     raw = { version: 1, unlocked: raw.unlocked, stages: Object.fromEntries(
       Object.entries(raw.stars).map(([k, v]) => [k, { stars: v, cleared: v > 0 }])) };
   }
   const out = { ...base, ...raw, version: SAVE_VERSION };
   out.unlocked = Math.min(48, Math.max(1, Math.floor(Number(raw.unlocked)) || 1));
   out.totalCoins = Math.max(0, Math.floor(Number(raw.totalCoins)) || 0);
+  out.coinBank = Math.min(99, Math.max(0, Math.floor(Number(raw.coinBank)) || 0));
+  out.lives = Math.min(99, Math.max(0, raw.lives === undefined ? 5
+    : Math.floor(Number(raw.lives)) || 0));
   out.endlessBest = Math.max(0, Math.floor(Number(raw.endlessBest)) || 0);
   out.stages = isObj(raw.stages) ? raw.stages : {};
   out.daily = isObj(raw.daily) ? raw.daily : {};
+  out.stamps = isObj(raw.stamps) ? raw.stamps : {};
+  out.secretExits = isObj(raw.secretExits) ? raw.secretExits : {};
+  out.scarf = Math.min(5, Math.max(0, Math.floor(Number(raw.scarf)) || 0));
   out.settings = { ...base.settings, ...(isObj(raw.settings) ? raw.settings : {}) };
-  for (const k of ['musicVol', 'sfxVol', 'controlOpacity'])
+  for (const k of ['musicVol', 'sfxVol', 'controlOpacity', 'voiceVol'])
     out.settings[k] = Math.min(1, Math.max(0, Number(out.settings[k]) || 0));
   out.settings.controlSize = Math.min(1.4, Math.max(0.75, Number(out.settings.controlSize) || 1));
   return out;
@@ -57,13 +69,13 @@ export function storeSave(save, storage = globalThis.localStorage) {
 export function exportSave(save) { return JSON.stringify(save, null, 2); }
 
 export function importSave(text) {
-  const parsed = JSON.parse(text); // throws on invalid JSON — caller reports
+  const parsed = JSON.parse(text);
   if (!isObj(parsed) || (parsed.version !== undefined && parsed.version > SAVE_VERSION))
     throw new Error('対応していないセーブデータです');
   return mergeSave(parsed);
 }
 
-/** Record a stage clear; returns stars earned (1 clear, +1 gems/coins, +1 time/no-damage). */
+/** Record a stage clear; returns stars earned. Secret exit unlocks a shortcut. */
 export function recordClear(save, level, result) {
   const key = `${level.world}-${level.stage}`;
   const coinRatio = level.coins.length ? result.coins / level.coins.length : 1;
@@ -77,9 +89,18 @@ export function recordClear(save, level, result) {
     gems: Math.max(prev.gems || 0, result.gems),
     coins: Math.max(prev.coins || 0, result.coins),
     cleared: true,
+    stamp: !!(prev.stamp || result.stamp),
+    secret: !!(prev.secret || result.secret),
   };
+  if (result.stamp) save.stamps[key] = true;
   const idx = (level.world - 1) * 8 + level.stage;
-  if (level.mode === 'stage') save.unlocked = Math.min(48, Math.max(save.unlocked, idx + 1));
+  if (level.mode === 'stage') {
+    save.unlocked = Math.min(48, Math.max(save.unlocked, idx + 1));
+    if (result.secret) { // shortcut: skip ahead two stages
+      save.secretExits[key] = true;
+      save.unlocked = Math.min(48, Math.max(save.unlocked, idx + 3));
+    }
+  }
   save.totalCoins += result.coins;
   return stars;
 }

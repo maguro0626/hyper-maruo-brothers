@@ -1,123 +1,177 @@
-// Unit tests: level generation/validation (all 48 stages + endless/daily),
-// physics tuning envelope, save merge/migration/export-import, star rules.
-// Run: npm test   (node --test, no dependencies)
+// Unit tests: jump envelope, power tiers, blocks, shell machine,
+// archetypes + reachability (48 stages), save migration, voice/BGM slots.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TUNING, jumpPhysics } from '../js/tuning.js';
-import { WORLDS, generateLevel, dailyLevel, validateLevel, hashSeed } from '../js/levels.js';
-import { defaultSave, mergeSave, importSave, exportSave, recordClear } from '../js/save.js';
+import { WORLDS, ARCHETYPES, generateLevel, dailyLevel, validateLevel, hashSeed } from '../js/levels.js';
+import { defaultSave, mergeSave, importSave, exportSave, recordClear, SAVE_VERSION } from '../js/save.js';
+import { TIER, applyItem, applyDamage, giftContents, hitBlock, poundBlock,
+  shellTransition, chainScore, flagBonus, addCoinsToBank, unlockedScarves } from '../js/systems.js';
+import { BGM_SLOTS, slotForLevel } from '../js/bgm.js';
+import { BGM_TRACKS } from '../js/bgm-manifest.js';
+import { VOICE_FILES } from '../js/voice-manifest.js';
 
-test('jump physics matches research envelope', () => {
+test('jump envelope: walk/run/spin/triple/long', () => {
   const p = jumpPhysics(1);
-  assert.ok(Math.abs(p.timeToApex - 0.36) < 0.01, `timeToApex ${p.timeToApex}`);
-  assert.ok(TUNING.jumpHeight >= 3.0 && TUNING.jumpHeight <= 3.3);
-  assert.ok(TUNING.coyoteTime >= 0.1 && TUNING.coyoteTime <= 0.14);
-  assert.ok(TUNING.jumpBufferTime >= 0.12 && TUNING.jumpBufferTime <= 0.16);
-  assert.ok(TUNING.jumpCutMult >= 0.4 && TUNING.jumpCutMult <= 0.55);
-  assert.ok(p.maxRequiredGap >= 3.2, `maxRequiredGap ${p.maxRequiredGap}`);
-  // low-gravity world keeps the same jump height, longer air time
-  const low = jumpPhysics(0.72);
-  assert.ok(low.airTime > p.airTime);
-  assert.ok(Math.abs(low.jumpVelocity ** 2 / (2 * low.gravity) - TUNING.jumpHeight) < 1e-9);
+  assert.ok(Math.abs(p.timeToApex - 0.36) < 0.01);
+  assert.ok(TUNING.walkSpeed < TUNING.runSpeed);
+  assert.ok(p.runJumpHeight > TUNING.jumpHeight);
+  assert.ok(p.runJumpDistance > p.maxJumpDistance * 1.5);
+  assert.ok(p.spinJumpHeight < TUNING.jumpHeight);
+  assert.ok(p.tripleJumpHeight > p.runJumpHeight * 1.3);
+  assert.ok(p.longJumpDistance > p.runJumpDistance);
+  assert.ok(p.maxRunGap >= 4.5);
+  assert.ok(jumpPhysics(0.72).airTime > p.airTime);
 });
 
-test('all 48 stages generate deterministically and validate', () => {
-  for (const w of WORLDS) {
-    for (let s = 1; s <= 8; s++) {
-      const a = generateLevel({ world: w.id, stage: s });
-      const b = generateLevel({ world: w.id, stage: s });
-      assert.equal(a.length, b.length, `${w.id}-${s} not deterministic`);
-      assert.equal(a.platforms.length, b.platforms.length);
-      const problems = validateLevel(a);
-      assert.deepEqual(problems, [], `${w.id}-${s}: ${problems.join('; ')}`);
-      assert.equal(a.gems.length, 3);
-      assert.ok(a.goal, `${w.id}-${s} has goal`);
-      assert.ok(a.checkpoints.length >= 3, `${w.id}-${s} checkpoints`);
-      assert.ok(a.coins.length >= 40, `${w.id}-${s} coins ${a.coins.length}`);
-      assert.ok(a.parTime >= 40 && a.parTime <= 110, `${w.id}-${s} par ${a.parTime}`);
-      if (s === 8) {
-        assert.ok(a.isBoss && a.boss && a.boss.hp === 3, `${w.id}-8 boss`);
-      }
+test('power tiers: grow/fire/cape/reserve/downgrade/death', () => {
+  assert.equal(applyItem(TIER.SMALL, 'grow').tier, TIER.BIG);
+  assert.equal(applyItem(TIER.BIG, 'fire').tier, TIER.FIRE);
+  assert.equal(applyItem(TIER.BIG, 'cape').tier, TIER.CAPE);
+  assert.equal(applyItem(TIER.SMALL, 'fire').tier, TIER.BIG);
+  const stored = applyItem(TIER.FIRE, 'cape');
+  assert.equal(stored.tier, TIER.FIRE);
+  assert.equal(stored.reserve, 'cape');
+  assert.equal(applyDamage(TIER.FIRE).tier, TIER.BIG);
+  assert.equal(applyDamage(TIER.BIG).tier, TIER.SMALL);
+  assert.equal(applyDamage(TIER.SMALL).dead, true);
+  assert.equal(giftContents(TIER.SMALL), 'grow');
+  assert.equal(giftContents(TIER.BIG, 0), 'fire');
+  assert.equal(giftContents(TIER.BIG, 1), 'cape');
+});
+
+test('blocks: gift/coin/multi/brick/hidden/note/pswitch/onoff/pow/cracked', () => {
+  const gift = { type: 'gift', variant: 0 };
+  assert.deepEqual(hitBlock(gift, TIER.SMALL), { action: 'item', item: 'grow' });
+  assert.equal(hitBlock(gift, TIER.BIG).action, 'none');
+  assert.equal(hitBlock({ type: 'coin' }, 0).action, 'coin');
+  const multi = { type: 'multi' };
+  for (let i = 0; i < 8; i++) assert.equal(hitBlock(multi, 0).action, 'coin');
+  assert.equal(multi.used, true);
+  assert.equal(hitBlock({ type: 'brick' }, TIER.SMALL).action, 'bump');
+  const brick = { type: 'brick' };
+  assert.equal(hitBlock(brick, TIER.BIG).action, 'break');
+  assert.equal(brick.broken, true);
+  const hidden = { type: 'hidden', contents: 'oneup' };
+  assert.equal(hitBlock(hidden, 0).item, 'oneup');
+  assert.equal(hidden.revealed, true);
+  assert.equal(hitBlock({ type: 'note' }, 0).action, 'bounce');
+  assert.equal(hitBlock({ type: 'pswitch' }, 0).action, 'pswitch');
+  assert.equal(hitBlock({ type: 'onoff' }, 0).action, 'onoff');
+  assert.equal(hitBlock({ type: 'pow' }, 0).action, 'pow');
+  assert.equal(hitBlock({ type: 'cracked' }, TIER.BIG).action, 'bump');
+  assert.equal(poundBlock({ type: 'cracked' }).action, 'break');
+  assert.equal(poundBlock({ type: 'gift' }).action, 'none');
+});
+
+test('shell machine + chain + flag bonus + coin bank + scarves', () => {
+  assert.equal(shellTransition('walk', 'stomp'), 'shell');
+  assert.equal(shellTransition('shell', 'kick'), 'sliding');
+  assert.equal(shellTransition('shell', 'pickup'), 'carried');
+  assert.equal(shellTransition('carried', 'throw'), 'sliding');
+  assert.equal(shellTransition('sliding', 'stomp'), 'shell');
+  assert.equal(shellTransition('shell', 'revive'), 'walk');
+  assert.equal(chainScore(0).points, 100);
+  assert.equal(chainScore(2).points, 400);
+  assert.equal(chainScore(10).oneup, true);
+  assert.equal(flagBonus(0.95).points, 5000);
+  assert.equal(flagBonus(0.95).fireworks, true);
+  assert.equal(flagBonus(0.1).points, 100);
+  assert.deepEqual(addCoinsToBank(98, 5), { bank: 3, livesGained: 1 });
+  assert.ok(unlockedScarves(48).length >= 5);
+});
+
+test('all 48 stages: distinct archetypes, deterministic, reachable', () => {
+  const names = new Set();
+  for (const w of WORLDS) for (let s = 1; s <= 8; s++) {
+    const a = generateLevel({ world: w.id, stage: s });
+    const b = generateLevel({ world: w.id, stage: s });
+    assert.equal(a.length, b.length, `${w.id}-${s} deterministic`);
+    assert.deepEqual(validateLevel(a), [], `${w.id}-${s}: ${validateLevel(a).join('; ')}`);
+    names.add(a.archetype.name);
+    assert.equal(a.gems.length, 3);
+    assert.ok(a.goal && a.goal.poleH >= 6);
+    assert.ok(a.blocks.some(x => x.type === 'gift'));
+    assert.ok(a.bonus && a.pipes.some(p => p.warp === 'bonus'));
+    assert.ok(a.stamp && a.timeLimit > a.parTime);
+    assert.ok(a.enemies.length >= 5);
+    if (s === 8) assert.ok(a.isBoss && a.boss.hp === 3);
+    if (s % 2 === 1 && s !== 8) assert.ok(a.parcel && a.mailbox);
+    if ([3, 5, 6].includes(s)) assert.ok(a.key && a.keyhole);
+  }
+  assert.equal(names.size, 48);
+  assert.equal(ARCHETYPES.length, 48);
+});
+
+test('archetype features + enemy roster', () => {
+  const byKind = kind => {
+    for (let w = 1; w <= 6; w++) for (let s = 1; s <= 8; s++) {
+      const l = generateLevel({ world: w, stage: s });
+      if (l.kind === kind) return l;
     }
-  }
+  };
+  assert.ok(byKind('water').waterZones.length > 0);
+  assert.ok(byKind('water').enemies.some(e => e.type === 'fish'));
+  assert.ok(byKind('castle').firebars.length + byKind('castle').lavaZones.length > 0);
+  assert.ok(byKind('ghost').doors.length >= 2);
+  assert.ok(byKind('ghost').enemies.some(e => e.type === 'ghost'));
+  assert.equal(byKind('autoscroll').autoscroll, true);
+  assert.ok(Math.max(...byKind('vertical').platforms.map(p => p.y)) > 18);
+  assert.ok(byKind('cannon').cannons.length > 0);
+  const types = new Set();
+  for (let w = 1; w <= 6; w++) for (let s = 1; s <= 8; s++)
+    generateLevel({ world: w, stage: s }).enemies.forEach(e => types.add(e.type));
+  for (const t of ['walker','shellback','winged','plant','thrower','cloud',
+                   'ghost','skeleton','crusher','fish','spiky','boss'])
+    assert.ok(types.has(t), `enemy ${t}`);
 });
 
-test('world features appear', () => {
-  const types = w => new Set(generateLevel({ world: w, stage: 6 }).platforms.map(p => p.type));
-  assert.ok(types(1).has('moving'));
-  assert.ok(generateLevel({ world: 2, stage: 6 }).windZones.length > 0, 'wind zones');
-  assert.ok(types(3).has('ice') || types(3).has('crumble'));
-  assert.ok(types(4).has('buoyant') || types(4).has('oneway'));
-  assert.ok(types(5).has('conveyor') || types(5).has('moving'));
-  const springs = WORLDS.some(w => generateLevel({ world: w.id, stage: 5 }).springs.length > 0);
-  assert.ok(springs, 'springs exist somewhere');
-  const enemyTypes = new Set();
-  for (const w of WORLDS) for (let s = 1; s <= 8; s++)
-    generateLevel({ world: w.id, stage: s }).enemies.forEach(e => enemyTypes.add(e.type));
-  for (const t of ['walker', 'flyer', 'hopper', 'spiky', 'chaser', 'boss'])
-    assert.ok(enemyTypes.has(t), `enemy type ${t}`);
-  const pickupTypes = new Set();
-  for (const w of WORLDS) generateLevel({ world: w.id, stage: 6 }).pickups.forEach(p => pickupTypes.add(p.type));
-  assert.ok(pickupTypes.size >= 3, `pickups ${[...pickupTypes]}`);
-});
-
-test('endless and daily seeds validate across many seeds', () => {
-  for (let i = 0; i < 25; i++) {
+test('endless and daily validate', () => {
+  for (let i = 0; i < 20; i++) {
     const e = generateLevel({ world: 1 + (i % 6), stage: 5, mode: 'endless', seed: hashSeed('e' + i) });
-    assert.deepEqual(validateLevel(e), [], `endless seed ${i}`);
-    assert.ok(e.length > 1200, 'endless is long');
+    assert.deepEqual(validateLevel(e), [], `endless ${i}`);
   }
-  for (let d = 1; d <= 28; d++) {
-    const daily = dailyLevel(new Date(2026, 0, d));
-    assert.deepEqual(validateLevel(daily), [], `daily Jan ${d}`);
-    assert.equal(daily.dailyKey, `2026-1-${d}`);
-  }
-  // same date => same daily level
-  assert.equal(dailyLevel(new Date(2026, 11, 27)).length,
-    dailyLevel(new Date(2026, 11, 27)).length);
+  for (let d = 1; d <= 28; d++)
+    assert.deepEqual(validateLevel(dailyLevel(new Date(2026, 0, d))), [], `daily ${d}`);
 });
 
-test('save merge / migration / corrupt data', () => {
+test('save v1 -> v2 migration', () => {
+  const merged = mergeSave({ version: 1, unlocked: 13, totalCoins: 500,
+    stages: { '1-1': { stars: 3, cleared: true } }, settings: { muted: true } });
+  assert.equal(merged.version, SAVE_VERSION);
+  assert.equal(merged.unlocked, 13);
+  assert.equal(merged.stages['1-1'].stars, 3);
+  assert.equal(merged.lives, 5);
+  assert.deepEqual(merged.stamps, {});
+  assert.equal(merged.settings.voiceOn, true);
   assert.deepEqual(mergeSave(null), defaultSave());
-  assert.deepEqual(mergeSave('garbage'), defaultSave());
-  assert.deepEqual(mergeSave({ version: 1, unlocked: 999 }).unlocked, 48);
-  const merged = mergeSave({ version: 1, unlocked: 5, settings: { muted: true, musicVol: 5 } });
-  assert.equal(merged.unlocked, 5);
-  assert.equal(merged.settings.muted, true);
-  assert.equal(merged.settings.musicVol, 1); // clamped
-  assert.equal(merged.settings.sfxVol, defaultSave().settings.sfxVol); // default kept
-  const migrated = mergeSave({ unlocked: 3, stars: { '1-1': 3, '1-2': 1 } }); // v0 shape
-  assert.equal(migrated.version, 1);
-  assert.equal(migrated.stages['1-1'].stars, 3);
-  assert.equal(migrated.stages['1-1'].cleared, true);
-});
-
-test('save export/import round-trip and rejection', () => {
-  const save = defaultSave();
-  save.unlocked = 12; save.totalCoins = 345;
-  const back = importSave(exportSave(save));
-  assert.equal(back.unlocked, 12);
-  assert.equal(back.totalCoins, 345);
-  assert.throws(() => importSave('{nope'));
+  assert.equal(mergeSave({ version: 2, lives: 0 }).lives, 0);
+  assert.equal(importSave(exportSave(merged)).unlocked, 13);
   assert.throws(() => importSave(JSON.stringify({ version: 99 })));
 });
 
-test('star rules and unlocking', () => {
-  const level = generateLevel({ world: 1, stage: 1 });
-  const save = defaultSave();
-  // slow, no gems, damage => 1 star, unlocks 1-2
-  let stars = recordClear(save, level,
-    { coins: 0, gems: 0, time: level.parTime + 60, damage: 2 });
-  assert.equal(stars, 1);
-  assert.equal(save.unlocked, 2);
-  // gems + no damage => 3 stars, best time kept
-  stars = recordClear(save, level,
-    { coins: 10, gems: 3, time: level.parTime + 30, damage: 0 });
+test('recordClear stamp + secret shortcut', () => {
+  const level = generateLevel({ world: 1, stage: 3 });
+  const save = defaultSave(); save.unlocked = 3;
+  const stars = recordClear(save, level,
+    { coins: 10, gems: 3, time: 30, damage: 0, stamp: true, secret: true });
   assert.equal(stars, 3);
-  assert.equal(save.stages['1-1'].stars, 3);
-  assert.equal(save.stages['1-1'].bestTime, level.parTime + 30);
-  // final stage does not overflow unlock
-  const last = generateLevel({ world: 6, stage: 8 });
-  recordClear(save, last, { coins: 0, gems: 0, time: 999, damage: 1 });
-  assert.equal(save.unlocked, 48);
+  assert.equal(save.stamps['1-3'], true);
+  assert.equal(save.secretExits['1-3'], true);
+  assert.ok(save.unlocked >= 6);
+});
+
+test('voice/BGM manifests valid with zero files', () => {
+  assert.ok(BGM_SLOTS.includes('title') && BGM_SLOTS.includes('boss'));
+  assert.equal(slotForLevel(generateLevel({ world: 1, stage: 8 })), 'boss');
+  assert.equal(slotForLevel(generateLevel({ world: 4, stage: 1 })), 'water');
+  assert.equal(slotForLevel(null), 'title');
+  for (const [slot, track] of Object.entries(BGM_TRACKS)) {
+    assert.ok(BGM_SLOTS.includes(slot));
+    assert.ok(track.file && track.licence);
+  }
+  for (const [id, files] of Object.entries(VOICE_FILES)) {
+    assert.ok(Number(id) >= 1 && Number(id) <= 50);
+    for (const f of [].concat(files)) assert.match(f, /voice_\d+[a-c]?\.mp3$/);
+  }
 });

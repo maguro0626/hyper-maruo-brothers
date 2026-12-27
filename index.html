@@ -4,105 +4,168 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#7ec8f7">
-<meta name="description" content="そらしまホップ！ スマホ縦画面で遊ぶ横スクロール3Dアクション。6ワールド48ステージ＋エンドレス＋デイリー。">
-<title>そらしまホップ！ Sky Island Hop</title>
+<meta name="description" content="ハイパーマルオブラザーズ スマホ縦画面で遊ぶ横スクロール3Dアクション。6ワールド48ステージ＋エンドレス＋デイリー。">
+<title>ハイパーマルオブラザーズ HYPER MARUO BROTHERS</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon.svg">
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">
-{ "imports": { "three": "./js/vendor/three.module.js" } }
+{ "imports": { "three": "./js/vendor/three.module.js",
+    "three/addons/": "./js/vendor/addons/" } }
 </script>
 </head>
 <body>
 <div id="app">
-  <canvas id="game" aria-label="そらしまホップ ゲーム画面"></canvas>
+  <canvas id="game" aria-label="ハイパーマルオブラザーズ ゲーム画面"></canvas>
+  <div id="vignette" aria-hidden="true"></div>
+  <div id="damage-flash" aria-hidden="true"></div>
+  <div id="letterbox-top" class="letterbox hidden"></div>
+  <div id="letterbox-bottom" class="letterbox hidden"></div>
+  <div id="movie-text" class="hidden" role="status"></div>
+  <div id="movie-skip" class="hidden">タップでスキップ ▶▶</div>
 
-  <!-- HUD (top only, thumbs stay free) -->
+  <!-- HUD -->
   <div id="hud" class="hidden">
     <div id="hud-left">
-      <div id="hearts" aria-label="体力"></div>
-      <div id="powerup-badge" class="hidden"></div>
+      <div id="score-line">SCORE <span id="score-count">0</span></div>
+      <div id="lives-line">マルオ × <span id="lives-count">5</span></div>
+      <button id="reserve-box" aria-label="ストックアイテムを使う" title="タップでストックを使う">🎁</button>
     </div>
     <div id="hud-center">
       <div id="stage-name"></div>
-      <div id="timer">0:00.0</div>
+      <div id="timer">⏱ 200</div>
+      <div id="stamina-wrap" class="hidden"><div id="stamina-bar"></div></div>
     </div>
     <div id="hud-right">
-      <div id="coin-count">🪙 0</div>
+      <div id="coin-count">🪙×00</div>
       <div id="gem-count">💎 ○○○</div>
       <button id="btn-pause" aria-label="ポーズ">⏸</button>
     </div>
   </div>
+  <div id="powerup-badge" class="hidden"></div>
   <div id="prompt" class="hidden" role="status"></div>
   <div id="popups" aria-hidden="true"></div>
   <div id="debug" class="hidden"></div>
 
-  <!-- Touch controls -->
+  <!-- Touch controls: ◀▼▶ / B(ラン・投げる) スピン A(ジャンプ) -->
   <div id="controls" class="hidden">
     <div id="move-pad">
       <button id="btn-left" class="ctl" aria-label="左へ移動">◀</button>
+      <button id="btn-down" class="ctl small" aria-label="しゃがむ／ヒップドロップ／土管に入る">▼</button>
       <button id="btn-right" class="ctl" aria-label="右へ移動">▶</button>
     </div>
     <div id="action-pad">
-      <button id="btn-dash" class="ctl small" aria-label="ダッシュ／滑空">💨</button>
-      <button id="btn-jump" class="ctl big" aria-label="ジャンプ">⬆</button>
+      <button id="btn-spin" class="ctl small" aria-label="スピンジャンプ">🌀</button>
+      <button id="btn-run" class="ctl" aria-label="Bボタン：ダッシュ／持つ／投げる／ほのお">B</button>
+      <button id="btn-jump" class="ctl big" aria-label="Aボタン：ジャンプ">A</button>
     </div>
   </div>
 
   <!-- Title -->
   <section id="screen-title" class="screen">
     <div class="title-box">
-      <div class="title-kicker">SKY ISLAND HOP</div>
-      <h1>そらしま<br>ホップ！</h1>
-      <p class="title-sub">空島をわたる配達アクション<br>6ワールド・48ステージ</p>
-      <button id="btn-play" class="primary">▶ あそぶ</button>
+      <div class="title-kicker">HYPER MARUO BROTHERS</div>
+      <h1 class="logo" aria-label="ハイパーマルオブラザーズ">
+        <span class="logo-line1"><i>ハ</i><i>イ</i><i>パ</i><i>ー</i></span>
+        <span class="logo-line2"><i>マ</i><i>ル</i><i>オ</i></span>
+        <span class="logo-line3">ブラザーズ</span>
+      </h1>
+      <p class="title-sub">空島の配達屋マルオ、大冒険！<br>6ワールド・48ステージ</p>
+      <div id="press-start">▶ PRESS START ◀</div>
+      <button id="btn-play" class="primary">▶ 1P ゲーム</button>
       <div class="row">
+        <button id="btn-continue">つづきから</button>
         <button id="btn-endless">♾ エンドレス</button>
         <button id="btn-daily">📅 デイリー</button>
       </div>
       <div class="row">
-        <button id="btn-settings">⚙ 設定</button>
-        <button id="btn-credits">📜 クレジット</button>
+        <button id="btn-collection">🧣 コレクション</button>
+        <button id="btn-settings">⚙ オプション</button>
         <button id="btn-howto">❓ あそびかた</button>
       </div>
       <p id="title-stats" class="small-note"></p>
+      <p class="title-footer">© 2026 マルオ配達便 — オリジナル非商用プロジェクト</p>
     </div>
   </section>
 
-  <!-- Stage select -->
+  <!-- World map -->
   <section id="screen-select" class="screen hidden">
-    <div class="panel">
+    <div class="panel map-panel">
       <div class="panel-head">
         <button class="back" data-back aria-label="もどる">◀</button>
-        <h2>ステージをえらぶ</h2><span></span>
+        <h2 id="map-title">ワールド1</h2>
+        <button id="btn-listview" class="mini" aria-label="リスト表示">☰</button>
       </div>
       <div id="world-tabs" role="tablist"></div>
       <div id="world-info"></div>
-      <div id="stage-grid"></div>
+      <div id="map-hud"></div>
+      <div id="world-map" aria-label="ワールドマップ"></div>
+      <div id="stage-grid" class="hidden"></div>
+      <div id="map-plate">ステージを選んでね</div>
+    </div>
+  </section>
+
+  <!-- Collection (stamps / scarves) -->
+  <section id="screen-collection" class="screen hidden dim">
+    <div class="panel">
+      <div class="panel-head">
+        <button class="back" data-back aria-label="もどる">◀</button>
+        <h2>🧣 コレクション</h2><span></span>
+      </div>
+      <div id="collection-body"></div>
+    </div>
+  </section>
+
+  <!-- Stage intro card -->
+  <section id="screen-intro" class="screen hidden intro-card">
+    <div class="intro-box">
+      <div id="intro-world">WORLD 1-1</div>
+      <div id="intro-name">はじまりの平原</div>
+      <div id="intro-lives">🧢 マルオ × 5</div>
     </div>
   </section>
 
   <!-- Pause -->
   <section id="screen-pause" class="screen hidden dim">
     <div class="panel narrow">
-      <h2>ポーズ中</h2>
+      <h2>⏸ ポーズ</h2>
       <button id="btn-resume" class="primary">▶ つづける</button>
       <button id="btn-restart">↻ はじめから</button>
-      <button id="btn-pause-settings">⚙ 設定</button>
-      <button id="btn-quit">🏠 タイトルへ</button>
+      <button id="btn-pause-settings">⚙ オプション</button>
+      <button id="btn-quit">🗺 ワールドマップへ</button>
     </div>
   </section>
 
   <!-- Clear -->
   <section id="screen-clear" class="screen hidden dim">
     <div class="panel narrow">
-      <h2 id="clear-title">クリア！</h2>
+      <h2 id="clear-title">🎉 コースクリア！</h2>
       <div id="clear-stars" aria-label="獲得スター"></div>
       <div id="clear-stats"></div>
       <button id="btn-next" class="primary">▶ つぎのステージ</button>
       <button id="btn-retry">↻ もういちど</button>
-      <button id="btn-clear-select">🗺 ステージ選択</button>
+      <button id="btn-clear-select">🗺 ワールドマップ</button>
+    </div>
+  </section>
+
+  <!-- Game over -->
+  <section id="screen-gameover" class="screen hidden gameover-card">
+    <div class="intro-box">
+      <div class="gameover-title">GAME OVER</div>
+      <p id="gameover-stats"></p>
+      <button id="btn-continue-play" class="primary">▶ コンティニュー（残機5で再開）</button>
+      <button id="btn-gameover-title">タイトルへ</button>
+    </div>
+  </section>
+
+  <!-- Ending -->
+  <section id="screen-ending" class="screen hidden ending-card">
+    <div class="intro-box">
+      <div class="ending-title">🎉 ぜんぶ配達完了！</div>
+      <div id="ending-roll"></div>
+      <div class="ending-end">THE END</div>
+      <button id="btn-ending-map" class="primary">🗺 ワールドマップへ</button>
     </div>
   </section>
 
@@ -111,7 +174,7 @@
     <div class="panel">
       <div class="panel-head">
         <button class="back" data-back aria-label="もどる">◀</button>
-        <h2>設定</h2><span></span>
+        <h2>⚙ オプション</h2><span></span>
       </div>
       <label>🎵 BGM音量 <input type="range" id="set-music" min="0" max="100"></label>
       <label>🔔 効果音音量 <input type="range" id="set-sfx" min="0" max="100"></label>
@@ -121,6 +184,8 @@
       <label>👁 ボタンの濃さ <input type="range" id="set-ctlopacity" min="30" max="100"></label>
       <label class="check"><input type="checkbox" id="set-motion"> 画面の揺れ・動きを減らす</label>
       <label class="check"><input type="checkbox" id="set-haptics"> 振動フィードバック</label>
+      <label class="check"><input type="checkbox" id="set-voice"> 🎙 マルオのボイス</label>
+      <label>🎙 ボイス音量 <input type="range" id="set-voicevol" min="0" max="100"></label>
       <hr>
       <div class="row">
         <button id="btn-export">💾 セーブを書き出す</button>
@@ -136,16 +201,22 @@
     <div class="panel">
       <div class="panel-head">
         <button class="back" data-back aria-label="もどる">◀</button>
-        <h2>あそびかた</h2><span></span>
+        <h2>❓ あそびかた</h2><span></span>
       </div>
       <ul class="howto">
-        <li>◀ ▶ ボタン（指を滑らせて切替OK）で移動、⬆ でジャンプ。長押しで高く、空中で離すと低く跳べます。</li>
-        <li>💨 はダッシュ。空中でも1回使えます。滑空の羽を持っているときはジャンプ長押しでゆっくり落下。</li>
-        <li>敵は上から踏めます。トゲのある敵は踏めません。</li>
-        <li>コイン・宝石（各ステージ3つ）を集め、旗を目指そう。スターは「クリア／収集／タイムかノーダメージ」の3つ。</li>
-        <li>キーボード：←→ / A D 移動、Space / Z ジャンプ、X / Shift ダッシュ、P ポーズ、M ミュート。</li>
-        <li>落ちても大丈夫。チェックポイントからすぐ再開できます。残機はありません。</li>
+        <li><b>◀ ▶</b> あるく、<b>Bボタン長押し</b>でダッシュ。速いほどジャンプも高く遠くへ。逆向きで急ブレーキ（スリップ）。</li>
+        <li><b>Aボタン</b> ジャンプ（長押しで高く）。ダッシュ中に連続ジャンプで<b>三段跳び</b>、ダッシュ＋▼＋Aで<b>幅跳び</b>。</li>
+        <li><b>🌀 スピンジャンプ</b>：ゆっくり落ちて、トゲ敵も踏める。壁に張り付いてAで<b>壁キック</b>。</li>
+        <li>空中で<b>▼</b>＝ヒップドロップ（ひび割れブロックを壊す）。地上で▼はしゃがむ／土管に入る。▲（キーボード↑）でドア。</li>
+        <li><b>ブロック</b>を下からたたくとアイテムやコイン。🍒ふくらみベリーで大きく、🔥ほのおの実で火の玉（Bボタン、2発まで）、🧣かぜのマントで滑空。</li>
+        <li>ダメージで一段階小さく、ちびで当たるとミス。残機制（100コインで1UP）。ストックは上の🎁をタップで落とせる。</li>
+        <li><b>甲羅</b>は踏んで止め、Bで持って離すと投げる。蹴ると滑って敵をなぎ倒し、連続で高得点。</li>
+        <li>落下中A長押しで<b>マフラー滑空</b>（スタミナ制、風の輪で回復）。水中はA連打で泳ぐ。</li>
+        <li>📦荷物はBで持ってポストへ配達ボーナス。隠しスタンプを集めるとマフラーの色が増える。相棒の小鳥が隠しブロックを教えてくれるよ。</li>
+        <li>ゴールは旗。高い位置でつかむほど高得点＆花火。鍵＋鍵穴で秘密の出口もある。</li>
+        <li>キーボード：←→/AD 移動、↓/S しゃがむ、↑/W ドア、Z/Space ジャンプ、X/Shift Bボタン、C スピン、P ポーズ、M ミュート。</li>
       </ul>
+      <button id="btn-credits">📜 クレジット</button>
     </div>
   </section>
 
@@ -153,10 +224,10 @@
     <div class="panel">
       <div class="panel-head">
         <button class="back" data-back aria-label="もどる">◀</button>
-        <h2>クレジット</h2><span></span>
+        <h2>📜 クレジット</h2><span></span>
       </div>
       <div class="credits">
-        <p><strong>そらしまホップ！</strong> はオリジナルの非商用プロジェクトです。キャラクター・音楽・ステージはすべてプログラム生成のオリジナルです。</p>
+        <p><strong>ハイパーマルオブラザーズ</strong> はオリジナルの非商用プロジェクトです。主人公マルオをはじめ、キャラクター・音楽・ステージはすべてプログラム生成のオリジナルです。</p>
         <p>3D描画：<a href="https://threejs.org/" target="_blank" rel="noopener">Three.js</a>（MIT License）</p>
         <p>ゲーム制作の知見・参考リポジトリ・ライセンスの詳細はリポジトリ内の <code>RESEARCH.md</code> / <code>CREDITS.md</code> をご覧ください。</p>
         <p>Thanks: ゲームフィール／レベルデザイン／Webゲーム制作に関する知見を公開してくださった開発者の皆さん。</p>

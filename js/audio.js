@@ -9,7 +9,7 @@ export class GameAudio {
     this.combo = 0; this.comboAt = 0;
     this.lastPlay = new Map();
     this.musicTimer = null; this.step = 0; this.nextStepTime = 0;
-    this.world = null; this.musicOn = false;
+    this.world = null; this.musicOn = false; this.hurry = false; this.kind = 'plains';
   }
 
   unlock() {
@@ -33,7 +33,7 @@ export class GameAudio {
     if (!this.ctx) return;
     const s = this.settings, t = this.ctx.currentTime;
     this.master.gain.setTargetAtTime(s.muted ? 0 : 0.9, t, 0.03);
-    this.buses.music.gain.setTargetAtTime(s.musicVol * 0.5, t, 0.03);
+    this.buses.music.gain.setTargetAtTime(s.musicVol * 0.5 * (this.ducked ? 0.32 : 1), t, 0.05);
     this.buses.sfx.gain.setTargetAtTime(s.sfxVol, t, 0.03);
     this.buses.ui.gain.setTargetAtTime(s.sfxVol * 0.8, t, 0.03);
   }
@@ -75,6 +75,7 @@ export class GameAudio {
     this.lastPlay.set(name, now); return false;
   }
 
+  setDuck(on) { this.ducked = on; this.applySettings(); this.onDuck?.(); }
   // --- SFX (pan: -1..1 relative screen position) ---
   jump(pan = 0) { if (!this.#cooldown('jump', 60)) this.#tone({ freq: 380, freqEnd: 820, type: 'square', dur: 0.16, vol: 0.10, pan }); }
   coin(pan = 0) {
@@ -102,9 +103,32 @@ export class GameAudio {
   land() { if (!this.#cooldown('land', 90)) this.#noise({ dur: 0.06, vol: 0.06, freq: 500 }); }
   crumble() { this.#noise({ dur: 0.25, vol: 0.12, freq: 400 }); }
 
+
+  bump() { this.#tone({ freq: 140, freqEnd: 70, type: 'square', dur: 0.09, vol: 0.16 }); }
+  breakBlock() { this.#noise({ dur: 0.22, vol: 0.22, freq: 900 }); this.#tone({freq:220,freqEnd:60,type:'triangle',dur:0.2,vol:0.2}); }
+  sprout() { [392,523,659,784].forEach((f,i)=>this.#tone({freq:f,type:'triangle',dur:0.16,vol:0.12,when:i*0.05})); }
+  shrink() { [784,659,523,392].forEach((f,i)=>this.#tone({freq:f,type:'triangle',dur:0.16,vol:0.13,when:i*0.05})); }
+  kick() { this.#tone({ freq: 500, freqEnd: 1200, type: 'square', dur: 0.12, vol: 0.13 }); }
+  fireball() { this.#tone({ freq: 1100, freqEnd: 300, type: 'square', dur: 0.14, vol: 0.10 }); }
+  swim() { this.#noise({ dur: 0.14, vol: 0.10, freq: 800 }); }
+  pound() { this.#tone({ freq: 110, freqEnd: 45, type: 'sine', dur: 0.3, vol: 0.34 }); this.#noise({dur:0.18,vol:0.18,freq:300}); }
+  spin() { this.#noise({ dur: 0.18, vol: 0.10, freq: 3000 }); }
+  wallJump() { this.#tone({ freq: 500, freqEnd: 950, type: 'square', dur: 0.12, vol: 0.09 }); }
+  oneup() { [659,784,1318,1046,1174,1318].forEach((f,i)=>this.#tone({freq:f,type:'triangle',dur:0.22,vol:0.16,when:i*0.09})); }
+  starJingle() { [1046,1318,1568,2093].forEach((f,i)=>this.#tone({freq:f,dur:0.18,vol:0.13,when:i*0.06})); }
+  warp() { this.#tone({ freq: 900, freqEnd: 180, type: 'square', dur: 0.32, vol: 0.11 }); }
+  key() { [880,1174,1760].forEach((f,i)=>this.#tone({freq:f,dur:0.2,vol:0.14,when:i*0.07})); }
+  stamp() { [784,1046,1318,1568].forEach((f,i)=>this.#tone({freq:f,type:'triangle',dur:0.24,vol:0.15,when:i*0.08})); }
+  hurryWarn() { [880,880,1174].forEach((f,i)=>this.#tone({freq:f,type:'square',dur:0.14,vol:0.13,when:i*0.13})); }
+  death() { this.stopMusic(); [660,620,580,520,440,330,262].forEach((f,i)=>this.#tone({freq:f,type:'triangle',dur:0.24,vol:0.16,when:i*0.14})); }
+  gameOver() { [392,370,349,330,262].forEach((f,i)=>this.#tone({freq:f,type:'triangle',dur:0.4,vol:0.15,when:i*0.28})); }
+  fanfare() { [523,523,523,659,784,1046,784,1046].forEach((f,i)=>this.#tone({freq:f,type:'triangle',dur:0.32,vol:0.17,when:i*0.14})); }
+  sting() { [392,523,659,784].forEach((f,i)=>this.#tone({freq:f,type:'triangle',dur:0.5,vol:0.15,when:i*0.16})); }
+  skid() { if(!this.#cooldown('skid',160)) this.#noise({dur:0.1,vol:0.05,freq:1800}); }
+
   // --- BGM: original pentatonic loop, lookahead scheduler ---
-  startMusic(world) {
-    this.world = world; this.musicOn = true;
+  startMusic(world, kind = 'plains') {
+    this.world = world; this.kind = kind; this.musicOn = true;
     if (this.ctx && !this.musicTimer) this.#startScheduler();
   }
   stopMusic() {
@@ -118,7 +142,8 @@ export class GameAudio {
   }
   #schedule() {
     if (!this.world) return;
-    const spb = 60 / this.world.tempo / 2; // eighth notes
+    const kindTempo = { castle: 0.86, ghost: 0.8, water: 0.9, autoscroll: 1.12, athletic: 1.08 }[this.kind] || 1;
+    const spb = 60 / (this.world.tempo * kindTempo * (this.hurry ? 1.3 : 1)) / 2; // eighth notes
     while (this.nextStepTime < this.ctx.currentTime + 0.16) {
       this.#playStep(this.step, this.nextStepTime - this.ctx.currentTime);
       this.nextStepTime += spb;
@@ -136,7 +161,7 @@ export class GameAudio {
     // deterministic cheerful melody pattern (original)
     const melody = [4, -1, 3, 4, -1, 5, 4, 3, 2, -1, 3, 2, 1, 2, -1, -1];
     const m = melody[(s + bar * 3) % 16];
-    if (m >= 0 && s % 2 === 0)
+    if (m >= 0 && s % 2 === 0 && !(this.kind==='ghost' && s%8===6))
       this.#tone({ freq: note(m + (bar === 3 ? 1 : 0), 2), type: 'square', dur: 0.16, vol: 0.045, bus: 'music', when });
     if (s % 4 === 2) this.#noise({ dur: 0.03, vol: 0.025, freq: 6000, bus: 'music', when });
     if (s === 0) this.#tone({ freq: note(0), type: 'sine', dur: 0.9, vol: 0.06, bus: 'music', when });

@@ -1,9 +1,11 @@
 // Service worker: cache-first app shell for offline play.
 // Bump CACHE_VERSION on each release; old caches are dropped on activate.
-const CACHE_VERSION = 'sky-island-hop-v2';
+const CACHE_VERSION = 'hyper-maruo-v5';
 const SHELL = [
   '.', 'index.html', 'css/style.css', 'manifest.webmanifest',
-  'js/main.js', 'js/levels.js', 'js/save.js', 'js/audio.js', 'js/tuning.js',
+  'js/main.js', 'js/levels.js', 'js/save.js', 'js/audio.js', 'js/tuning.js', 'js/art.js', 'js/systems.js', 'js/voice.js', 'js/voice-manifest.js', 'js/bgm.js', 'js/bgm-manifest.js',
+  'js/vendor/addons/geometries/RoundedBoxGeometry.js',
+  'js/vendor/addons/utils/BufferGeometryUtils.js',
   'js/vendor/three.module.js',
   'icons/icon.svg',
 ];
